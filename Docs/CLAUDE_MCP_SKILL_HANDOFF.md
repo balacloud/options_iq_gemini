@@ -176,7 +176,7 @@ These are the exact reads performed by the endpoint (as of Phase 12). Fields not
 | `finalists[T].technical.rvol_mcp` | `>= 1.5` check → `volume_breakout: True/False` | **Volume breakout always False** (critical — was a confirmed bug) |
 | `finalists[T].trend_label` | Populates trend field | Wrong direction context |
 | `finalists[T].price_vs_sma200_pct` | `> 0` check → `outperforming_sma200: True/False` | SMA outperformance always False |
-| `finalists[T].volatility.iv_rank_52w` | IVR display and gate check | IVR gate bypassed |
+| `finalists[T].volatility.iv_rank_52w` | **Hard-required numeric.** Missing/non-numeric → 400 `MISSING_IVR` (enforced independently of the jsonschema gate); value > 45 → 400 `EDGE_VIOLATION` | Payload rejected — no silent pre-verified default exists anymore |
 
 **Fields fetched LOCALLY by app.py (do NOT include in payload):**
 - `earnings_date` — fetched via `get_earnings_date(ticker)` from Tradier calendar
@@ -231,3 +231,4 @@ After receiving the Claude handoff payload, Gemini executes in this order:
 | v1.1 | June 22, 2026 | Schema patched: `rvol_mcp` moved into `technical` block (was silently breaking volume_breakout gate); `regime` → `volatility_regime`; added `trade_direction`, `radar_notes`, TTL warning, endpoint URL |
 | v1.2 | June 26, 2026 | Integrated Self-Healing Quant Fallback in Stage 2. If Gemini is offline/busy, the backend programmatically enforces directional alignment, the Earnings Gate (TBLA rule), and RSI limits, formatting a deterministic quantitative trade plan briefing instantly. |
 | v2.0 | July 4, 2026 | SCHEMA_CHANGE: Replaced raw documentation with strict `Docs/CENTAUR_SCHEMA_v2.json`. Ingest endpoint `/analyze/centaur` now actively validates against this schema using `jsonschema` and fails loud (400) if properties are missing. Added new edge gates (`iv_hv_ratio < 1.0` and `iv_rank_52w <= 45`) mapped directly to the payload validation layer. |
+| v2.1 | July 6, 2026 | No schema change. Ingest hardening: missing/non-numeric `volatility.iv_rank_52w` → 400 `MISSING_IVR` (sentinel default removed; guard independent of jsonschema). `/journal/monitor` fault-isolated per row (null greeks / null last from Tradier no longer 500 the endpoint). Journal rows with `setup_context` prefixed `FWD_TEST:` are hub forward-test entries — excluded from local performance tallies. Regression suite: `test_session21_relay.py`. |

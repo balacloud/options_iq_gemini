@@ -17,6 +17,8 @@ This document defines the automated and manual procedures for ensuring **Cohesiv
     *   **Sanitization:** Are API keys `.strip()`ed?
     *   **System Date:** Is `datetime.now()` injected into the Gemini prompt?
     *   **Greeks Logic:** Does `/journal/monitor` calculate Efficiency Parity correctly?
+    *   **Null-Quote Resilience:** Does `/journal/monitor` survive `"greeks": null` / `"last": null` quotes with per-row isolation (one dead quote skips one row; null last is never marked 0.0)?
+    *   **IVR Integrity:** Does `analyze_centaur` reject a missing/non-numeric `iv_rank_52w` with `MISSING_IVR` (never a pre-verified-looking sentinel)?
     *   **Gamma Surge:** Does the 10% Trailing Stop trigger relative to the High Water Mark?
     *   **State Preservation:** Does `PUT /journal/update` preserve `gamma_surge_active` and `high_water_mark`?
     *   **Hard Floor:** Is the 0.25 Delta Stop enforced in the UI logic?
@@ -27,6 +29,7 @@ This document defines the automated and manual procedures for ensuring **Cohesiv
     *   **Liquidity Gravity:** Does the system reject setups with Ask Size > 3x Bid Size?
     *   **Inertia Warning:** Do trades > 5 days show the "Stagnation" flag?
     *   **OCC Mapping:** Do logged trades correctly associate with live Tradier symbols?
+    *   **FWD_TEST Exclusion:** Are journal rows with `setup_context` starting `FWD_TEST:` excluded from every performance tally? (Standing rule, July–~Sep 2026 — see KNOWN_ISSUES.md.)
 
 ## 🤖 The "Auditor" Agent Protocol
 To run this audit, invoke the Gemini CLI with the following prompt:
@@ -34,7 +37,16 @@ To run this audit, invoke the Gemini CLI with the following prompt:
 
 ## 📅 Weekly Audit Schedule
 *   **Frequency:** Every Friday / End of Phase.
-*   **Current State (July 4, 2026):** **⚠️ AUDIT PASSED WITH 3 FINDINGS** (36 checks total, 33 clean).
+*   **Current State (July 6, 2026 — Session 22, Session 21 relay applied):** **⚠️ AUDIT PASSED WITH FINDINGS CARRIED** (relay items resolved; prior findings #1, #2, #4 remain open).
+    *   **RESOLVED — `IBKR_VERIFIED` sentinel (hub cross-repo finding):** `analyze_centaur` no longer defaults a missing `iv_rank_52w` to a pre-verified-looking string. Missing/non-numeric → 400 `MISSING_IVR`; guard verified on both schema-on and schema-off paths by `test_session21_relay.py`.
+    *   **RESOLVED — Monitor crash risk (Session 21 relay Rule 2):** `/journal/monitor` per-row try/except + null-greeks guard + null-last skip (a 0.0 mark would false-trigger the stop alarm). Verified by mocked test — one dead quote no longer 500s the book.
+    *   **RESOLVED — Finding #3 (Stagnation warning):** implemented in `/journal/monitor` July 1 (`days_open >= 5` → `stagnation_warning`); exercised by the mocked monitor test (rows return the flag without error). Was incorrectly still listed as open on July 4.
+    *   **NEW STANDING RULE — FWD_TEST exclusion:** rows with `setup_context` starting `FWD_TEST:` (hub forward test, July–~Sep 2026) are excluded from all performance tallies. Recorded in `.agents/AGENTS.md` Mandate #5 + `KNOWN_ISSUES.md`.
+    *   **Finding #1 (MED, open):** `generate_deterministic_quant_report` has no secondary OI floor check (oi > 500).
+    *   **Finding #2 (UNVERIFIED, open):** TBLA `get_earnings_date` substring fix — still blocked on the Tradier token; run `test_tradier_calendar.py` after refresh.
+    *   **Finding #4 (LOW, open):** `POST /analyze/centaur` processes only the first finalist (now surfaced via `multi_finalist_warning`, still no loop support).
+    *   **CARRIED FROM FABLE_5_REVIEW.md (open, not yet audited in):** fail-loud scanner regression (SIMULATION_MODE abort deleted), TTL timezone hole, 50-contract noise filter not implemented, weekly squeeze not implemented.
+*   **Previous State (July 4, 2026):** **⚠️ AUDIT PASSED WITH 3 FINDINGS** (36 checks total, 33 clean).
     *   **Finding #1 (MED):** `generate_deterministic_quant_report` has no secondary OI floor check (oi > 500). Could allow low-OI contracts through the fallback path.
     *   **Finding #2 (UNVERIFIED):** `get_earnings_date` logic fixed via substring matching `("earnings" in str(event).lower())` during Phase 13. However, because the Tradier token is expired, this fix has not been verified against a live payload. Pending action: Run `test_tradier_calendar.py` once the token is refreshed to confirm the dictionary parsing matches Tradier's schema.
     *   **Finding #3 (MED):** "Stagnation" inertia warning (>5 days open without hitting target/stop) is NOT implemented in `/journal/monitor`. Documented in AUDIT.md but never built.

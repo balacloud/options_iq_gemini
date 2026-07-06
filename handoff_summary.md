@@ -1,41 +1,43 @@
 # Options IQ Gemini: Handoff Summary
-**Date:** 2026-07-04
-**Session Agent:** Gemini 1.5 Pro / Antigravity (Senior Quant Persona)
+**Date:** 2026-07-06
+**Session Agent:** Claude Fable 5 (Session 22 — Senior Quant / Architect personas)
 
-## 1. What Was Fixed (Fable 5 + Handoff Document Recommendations)
-We systematically eradicated the "silent drop" multi-repo gaps identified in the Fable 5 code review and the Claude Handoff document. 
+## 1. What Was Fixed (Session 21 Hub Relay — all three items applied, commit `6892ea3`)
 
-### A. Core Edge Enforcement (Fable Fixes)
-- **Trade Direction Filter:** `get_quant_options` now strictly filters the options chain by the `trade_direction` provided in the payload (BULLISH = Calls only, BEARISH = Puts only).
-- **IV/HV Hard Gate:** Added a strict integrity gate in `analyze_centaur`. If `iv_hv_ratio >= 1.0`, the system aborts with an `EDGE_VIOLATION` (400) rather than calling Gemini. Options must be structurally underpriced to trade.
-- **IVR Hard Gate:** Enforced `IVR <= 45` as an instant reject gate in `analyze_centaur`, ensuring volatility tax is minimized.
-- **Portfolio Context:** Injected `portfolio` data (avg_cost, unrealized_pnl) into the Gemini prompt so the Intelligence layer knows if a recommended setup is a clean entry, an add, or a hedge.
-- **TBLA Earnings Fix (Unverified):** Corrected the `get_earnings_date` function in `app.py` to use a substring check (`"earnings" in str(event).lower()`) instead of a strict equality check. (Pending live verification: needs `test_tradier_calendar.py` run once the Tradier token is refreshed).
+### A. MISSING_IVR Fail-Loud Gate (`analyze_centaur`)
+- Removed the `"IBKR_VERIFIED"` sentinel default on `volatility.iv_rank_52w`. Missing or non-numeric values now return **400 `MISSING_IVR`** with an explicit stand-down message.
+- The guard stands **independently of the jsonschema gate**: schema validation is silently skipped when `CENTAUR_SCHEMA` fails to load, so the sentinel path was live code. Golden Rule applied: return null (and fail loud), never a plausible fake.
+- The existing IVR>45 `EDGE_VIOLATION` gate is unchanged and now operates on a guaranteed float.
 
-### B. Contract Hardening (Handoff Tasks)
-- **Unified Schema:** Created `Docs/CENTAUR_SCHEMA_v2.json` as the definitive, single source of truth for the Stage 1 to Stage 2 handoff payload.
-- **Fail Loud on Ingest:** Installed `jsonschema` and wired it into `POST /analyze/centaur`. The backend now instantly rejects malformed or incomplete payloads before processing.
-- **Contract Test Suite:** Created `test_centaur_contract.py` containing three critical `pytest` fixtures that validate the schema ingestion, direction filtering, and the IV/HV hard gate. **All tests are 100% green.**
-- **Protocol Rule:** Added the "Contract Version Check" rule to `PROTOCOL.md`.
+### B. Delta Monitor Fault Isolation (`/journal/monitor`)
+- Per-trade try/except inside the loop — one dead quote skips one row instead of 500ing marks for **all** open positions.
+- `greeks = quote.get("greeks") or {}` — Tradier returns `"greeks": null` with the key *present*, so the old `.get("greeks", {})` default never fired.
+- Quotes with `"last": null` are **skipped**, not coerced to 0.0 — a zero mark would have false-triggered the `STOP LOSS HIT` alarm on a healthy position (worse than the crash it replaced).
 
-## 2. Proxy Equity Backtest (Kinetic Timing Validation)
-To validate the directional timing of the strategy, we avoided the massive cost of historical options data and instead leveraged the `swing-trade-analyzer` equity backtesting engine.
-- **The Script:** Wrote `options_edge_backtest.py` which borrows the institutional `trade_simulator.py` (Standard 5-15 day holding period, ATR structural stops, 10-EMA trailing stops).
-- **The Setup (Kinetic Timing Only):** We tested the underlying stock behavior when TTM Squeeze + RVOL > 1.5 + Price > 200 SMA triggers. Note: This does *not* validate the IV/HV pricing mispricing, only the directional momentum.
-- **The Results:** Over a 3-year period (2021-2024) on a small sample of 5 top tech names (NVDA, AAPL, AMD, META, TSLA), the strategy produced a **63.6% Win Rate**, an average Max Favorable Excursion (MFE) of **+6.5%**, and a Max Adverse Excursion (MAE) of **-4.4%** with an average hold time of 6.5 days.
-- **The Verdict:** A +6.5% move in 6.5 days is promising for the underlying kinetic timing. However, this is not an options pricing simulation, and the core IV/HV options pricing edge remains historically unvalidated until we can integrate a volatility proxy.
+### C. Forward-Test Governance (Rule 1 — mandatory)
+- The hub's survivors-vs-rejects forward test starts writing journal rows via `POST /journal/log` with `setup_context` prefixed `FWD_TEST:SURVIVOR|` / `FWD_TEST:REJECT|` (July–~September 2026, possibly through Oct 31).
+- **These rows are excluded from all performance tallies** (the `history.md` W/L record and any computed win-rate stats). REJECT rows are hypothetical controls that deliberately failed a hub gate.
+- Recorded in `.agents/AGENTS.md` (Cross-Repo Mandate #5) and `KNOWN_ISSUES.md` (Standing Operational Rules — flows into every future `STATE_HANDOFF.md`).
+- The hub's `GEMINI_STATE_HANDOFF.md` is now on the session-open reading list.
+
+## 2. Verification (No Token Required)
+- **`test_session21_relay.py`** (repo root, fully mocked): proves `MISSING_IVR` on both schema-on and schema-off paths, `EDGE_VIOLATION` still firing at IVR=60, and the monitor returning 200 with correct row-skipping against null-greeks / null-last / null-greek-value quotes. All green — runnable today despite the dead Tradier token.
+- Housekeeping confirmed: the `entry_price or 1.0` pattern is absent from `app.py`; no tracker carries it open.
 
 ## 3. What is Pending?
-### A. Backtesting
-- **S&P 500 Expansion:** The proxy backtest needs to be expanded from 5 tickers to the full S&P 500 over a 5-10 year period to validate the kinetic timing edge across diverse market regimes (Bull, Bear, Sideways, Crisis).
-- **IV/HV Proxy Integration:** The current backtest tests the *Kinetic Setup* (Squeeze + RVOL). We need to build a historical approximation of the `IV < HV` volatility compression into the backtest script to truly prove the full 4-Sieve edge.
+### A. Blockers (in order)
+1. **Tradier token refresh** — blocks live chains, the TBLA earnings-fix verification (`test_tradier_calendar.py`), and the market-hours run.
+2. **Hub confirmation** — paste `HANDOFF_hub_confirmation_session22.md` into the hub session; the forward test must not start logging until the hub verifies Rule 1 is recorded (it is).
+3. **Market-hours run** — green-path Centaur validation + forward-test dry run (no logging). First real entries planned Tuesday.
 
-### B. API Debt
-- **Tradier Token:** Local token is expired. Live testing for the TBLA fix is blocked.
+### B. Open Findings (unchanged from FABLE_5_REVIEW.md / AUDIT.md)
+- Fail-loud scanner regression (`SIMULATION_MODE` abort deleted — volatility sieves run on simulated numbers while MarketData quota is exhausted).
+- TBLA earnings fix still UNVERIFIED (blocked on token).
+- TTL timezone hole (naive timestamps vs local time), documented 50-contract noise filter not implemented, weekly squeeze ("fractal") not implemented, fallback OI floor (Finding #1), first-finalist-only processing (Finding #4).
 
-## 4. Operational Governance (The "Golden Rules")
-We have formally locked down the cross-repo coordination gap.
-- **Automated Handoff:** The `generate_handoff.py` script now compiles this very state automatically on every session close.
-- **Fail-Loud Mandates:** Adopted the "5 Golden Rules of Quant Truth" into the agent's core persona, strictly enforcing that "Silent Fallbacks are Invisible Lies" and requiring the scientific debugging loop.
+### C. Backtesting Debt
+- S&P 500 expansion of the kinetic-timing proxy backtest; IV/HV pricing-edge historical validation still pending. Known regime risks: edge concentrates in the compression gate, no bear-regime stand-down, zero Put-side coverage.
 
-- **UI Alignment:** Ensure the React frontend correctly displays the new `EDGE_VIOLATION` (400) payloads when the IV/HV or IVR hard gates are triggered.
+## 4. Operational Governance
+- Session open now reads both `STATE_HANDOFF.md` (local) and `../trading-intelligence-hub/GEMINI_STATE_HANDOFF.md` (hub, read-only).
+- Cross-repo confirmations follow the relay pattern with live-file verification on both sides — no trust in summaries.

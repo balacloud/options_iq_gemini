@@ -35,7 +35,8 @@ The Gemini Intelligence layer must adopt the persona of a **Senior Quant Trader 
 - `GET /analyze?ticker=SYMBOL&centaur=true`: **Detailed Synthesis**. Calls Gemini for full Trade Plan. Supports **Centaur Handoff** to bypass IV simulation.
 - `POST /analyze/centaur`: **Centaur Ingestion Gate**. Accepts the normalized handoff JSON payload from Claude MCP, validates TTL, and maps parameters directly to options chain discovery.
 - `GET /journal/history`: Returns full history of logged paper trades.
-- `GET /journal/monitor`: **Institutional Delta Monitor**. Tracks live Greeks, Efficiency Parity, and enforces **Gamma Surge Trailing Stops**.
+- `GET /journal/monitor`: **Institutional Delta Monitor**. Tracks live Greeks, Efficiency Parity, and enforces **Gamma Surge Trailing Stops**. Per-row fault isolation (Phase 14): a quote with `"greeks": null` or `"last": null` skips that row instead of failing the endpoint — a null last price is never coerced to 0.0 (which would false-trigger the stop-loss alarm).
+- **Forward-Test Rows (active July–~Sep 2026):** journal rows whose `setup_context` starts with `FWD_TEST:` belong to the hub's survivors-vs-rejects forward test and are **excluded from all performance tallies** (see `KNOWN_ISSUES.md` → Standing Operational Rules and `.agents/AGENTS.md` Mandate #5).
 - `PUT /journal/update/<id>`: Updates an existing journal entry.
 - `DELETE /journal/delete/<id>`: Removes a journal entry.
 - `PUT /journal/close/<id>`: Closes an open position and records final P/L.
@@ -66,7 +67,7 @@ To perform as the Senior Quant and overcome local API limitations (exhausted IV 
    - **Handoff:** Generates and outputs a normalized JSON payload conforming to `CENTAUR_SCHEMA_v2.json`.
 
 **Stage 2 & 3: Local Compute (Options IQ Python Backend & UI)**
-- **Ingestion:** Flask backend ([app.py](file:///Users/balajik/projects/options_iq_gemini/app.py)) accepts the JSON payload via `POST /analyze/centaur`, actively validates it using `jsonschema` against `CENTAUR_SCHEMA_v2.json` to fail loud (400) on malformed shapes, verifies timestamp TTL (30-min expiration), and maps pre-calculated indicators directly.
+- **Ingestion:** Flask backend ([app.py](file:///Users/balajik/projects/options_iq_gemini/app.py)) accepts the JSON payload via `POST /analyze/centaur`, actively validates it using `jsonschema` against `CENTAUR_SCHEMA_v2.json` to fail loud (400) on malformed shapes, verifies timestamp TTL (30-min expiration), and maps pre-calculated indicators directly. A missing or non-numeric `volatility.iv_rank_52w` fails loud with `MISSING_IVR` (400) independently of the schema gate — it is never defaulted to a sentinel that reads as pre-verified data (Phase 14).
 - **Operations:** 
   - **Sieve 3:** Executes Fractal Squeeze calculations (via [quant_math.py](file:///Users/balajik/projects/options_iq_gemini/quant_math.py)).
   - **Gate 1b:** Evaluates order book depth using [calculate_liquidity_gravity](file:///Users/balajik/projects/options_iq_gemini/quant_math.py#L112) (aborts bullish setups if Ask size >= 3x Bid size, with a 50-contract noise filter).
