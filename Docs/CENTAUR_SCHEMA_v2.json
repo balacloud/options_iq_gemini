@@ -1,0 +1,122 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "options_iq_gemini/Docs/CENTAUR_SCHEMA_v2.json",
+  "title": "CENTAUR_SCHEMA_v2",
+  "x-contract-version": "2.0",
+  "description": "Stage 1 (Claude Directional Builder skill, trading-intelligence-hub) -> Stage 2 (/analyze/centaur) handoff. This file is the single source of truth for the payload shape. Do not re-describe this schema in prose elsewhere -- reference this file and bump x-contract-version when it changes.",
+  "type": "object",
+  "required": ["timestamp", "volatility_regime", "direction", "target_dte_range", "target_delta_range", "finalists"],
+  "properties": {
+    "timestamp": { "type": "string", "format": "date-time", "description": "ISO8601 UTC. TTL = 1800s from this value." },
+    "volatility_regime": { "type": "string", "enum": ["STANDARD", "HIGH-FEAR"] },
+    "vix_live": { "type": "number" },
+    "direction": { "type": "string", "enum": ["BULLISH", "BEARISH"] },
+    "direction_source": { "type": "string", "enum": ["USER_DECLARED", "AUTO_INFERRED"] },
+    "direction_signal_count": { "type": "string" },
+    "target_dte_range": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+    "target_delta_range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "finalists": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/definitions/finalist" }
+    }
+  },
+  "definitions": {
+    "finalist": {
+      "type": "object",
+      "required": ["trade_direction", "price_last", "trend_label", "technical", "volatility", "portfolio", "earnings"],
+      "properties": {
+        "trade_direction": { "type": "string", "enum": ["BULLISH", "BEARISH"] },
+        "radar_notes": { "type": "string" },
+        "price_last": { "type": "number" },
+        "price_source": { "type": "string", "enum": ["live_tick", "prior_close", "positions_mark"] },
+        "volume_today": { "type": ["number", "null"] },
+        "avg_volume_20d_shares": { "type": "number" },
+        "range_52w_pct": { "type": "number" },
+        "range_52w_label": { "type": "string", "enum": ["LOWER_THIRD", "MID_RANGE", "UPPER_THIRD"] },
+        "trend_200d_sma": { "type": "number" },
+        "trend_label": { "type": "string", "enum": ["UPTREND", "DOWNTREND"] },
+        "price_vs_sma200_pct": { "type": "number" },
+        "put_call_ratio_avg90d": { "type": "number" },
+        "put_call_ratio_today": { "type": ["number", "null"] },
+        "ytd_change_pct": { "type": "number" },
+        "options_liquidity_proxy": {
+          "type": "object",
+          "properties": {
+            "avg_option_vol_total": { "type": "number" },
+            "avg_call_vol": { "type": "number" },
+            "avg_put_vol": { "type": "number" },
+            "verdict": { "type": "string", "enum": ["LIQUID", "THIN", "LIKELY_DESERT"] },
+            "note": { "type": "string" }
+          }
+        },
+        "technical": {
+          "type": "object",
+          "required": ["rsi_14"],
+          "properties": {
+            "rsi_14": { "type": "number" },
+            "ema_stack": { "type": "string", "enum": ["BULLISH", "BEARISH", "MIXED"] },
+            "macd_histogram": { "type": "string", "enum": ["BULLISH", "BEARISH", "CROSSING"] },
+            "bb_upper": { "type": "number" },
+            "bb_lower": { "type": "number" },
+            "bb_width_pct": { "type": "number" },
+            "ttm_squeeze": { "type": "string", "enum": ["FIRING", "NOT_FIRING"] },
+            "rvol_mcp": { "type": ["number", "null"] },
+            "rvol_note": { "type": "string" },
+            "atr_20": { "type": "number" },
+            "nearest_resistance": { "type": ["number", "null"] },
+            "nearest_support": { "type": ["number", "null"] },
+            "room_to_resistance_pct": { "type": ["number", "null"] },
+            "room_to_support_pct": { "type": ["number", "null"] }
+          }
+        },
+        "volatility": {
+          "type": "object",
+          "required": ["iv_rank_52w", "iv_hv_ratio"],
+          "properties": {
+            "iv_rank_13w": { "type": "number" },
+            "iv_rank_26w": { "type": "number" },
+            "iv_rank_52w": { "type": "number" },
+            "iv_rank_source": { "type": "string" },
+            "ivr_gate": { "type": "string", "enum": ["PASS", "FLAG_VOLATILITY_TAX"] },
+            "live_atm_iv": { "type": "number" },
+            "live_30d_hv": { "type": "number" },
+            "iv_hv_ratio": { "type": "number", "description": "The core edge metric. Must be read and gated on -- see BAD #3 of the Gemini review / contract audit finding." },
+            "iv_hv_signal": { "type": "string", "enum": ["DEEP_BUYER_EDGE", "BUYER_EDGE", "NEUTRAL", "SELLER_EDGE"] }
+          }
+        },
+        "strike_zone": {
+          "type": "object",
+          "properties": {
+            "expected_move_28d": { "type": "number" },
+            "atm_strike_approx": { "type": "number" },
+            "target_strike_zone_low": { "type": "number" },
+            "target_strike_zone_high": { "type": "number" },
+            "entry_delta_target_low": { "type": "number" },
+            "entry_delta_target_high": { "type": "number" }
+          }
+        },
+        "portfolio": {
+          "type": "object",
+          "required": ["existing_position", "portfolio_note"],
+          "properties": {
+            "existing_position": { "type": "string" },
+            "avg_cost": { "type": ["number", "null"] },
+            "unrealized_pnl": { "type": ["number", "null"] },
+            "portfolio_note": { "type": "string", "enum": ["CLEAN_ENTRY", "DIRECTIONAL_ADD", "HEDGE"] }
+          }
+        },
+        "earnings": {
+          "type": "object",
+          "properties": {
+            "next_date": { "type": "string" },
+            "status": { "type": "string" }
+          }
+        },
+        "mcp_chain_candidate": { "type": "object" },
+        "risk_flags": { "type": "array", "items": { "type": "string" } },
+        "dual_signal_conflict": { "type": ["boolean", "string", "null"] }
+      }
+    }
+  }
+}

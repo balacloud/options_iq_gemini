@@ -27,3 +27,6 @@ frontend/build/
 # Local/Debug Scripts
 debug_*.py
 check_gravity.py
+
+# macOS
+.DS_Store

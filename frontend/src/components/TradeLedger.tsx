@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Book, CheckCircle, Clock, TrendingUp, TrendingDown, Activity, Edit2, Trash2, Check, X, ShieldAlert, Heart, Zap } from 'lucide-react';
+import { Book, CheckCircle, Clock, TrendingUp, TrendingDown, Activity, Edit2, Trash2, Check, X, ShieldAlert, Heart, Zap, Hourglass } from 'lucide-react';
 
 interface Trade {
   id: number;
@@ -25,14 +25,21 @@ interface MonitorData {
   delta: number;
   theta: number;
   efficiency: number;
-  health_status: 'HEALTHY' | 'VULNERABLE';
+  health_status: 'HEALTHY' | 'VULNERABLE' | 'GAMMA SURGE' | 'SELL TO CLOSE';
   kill_switch: boolean;
+  gamma_surge_active: boolean;
+  trailing_stop: number;
+  gamma_exit_signal: boolean;
+  days_open: number;
+  stagnation_warning: boolean;
+  stop_loss_hit: boolean;
 }
 
 const TradeLedger: React.FC = () => {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [monitorData, setMonitorData] = useState<Record<number, MonitorData>>({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<Partial<Trade>>({});
 
@@ -142,8 +149,7 @@ const TradeLedger: React.FC = () => {
         alert(`Error: ${errorData.message}`);
       }
     } catch (err) {
-      console.error('Failed to close trade:', err);
-      alert('Failed to connect to backend');
+      console.error('Failed to connect to backend');
     }
   };
 
@@ -174,10 +180,16 @@ const TradeLedger: React.FC = () => {
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Live Monitor Active</span>
           </div>
           <button 
-            onClick={fetchHistory}
-            className="text-[10px] font-bold text-gray-400 hover:text-white uppercase tracking-widest transition-colors"
+            onClick={async () => {
+              setRefreshing(true);
+              await fetchHistory();
+              setRefreshing(false);
+            }}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 px-3 py-1 bg-blue-600/10 border border-blue-500/20 rounded-full hover:bg-blue-600/20 text-[10px] font-bold text-blue-400 hover:text-blue-300 uppercase tracking-widest transition-all cursor-pointer disabled:opacity-50"
           >
-            Refresh Data
+            <Activity className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'PING IN PROGRESS...' : 'PING TRADIER'}
           </button>
         </div>
       </div>
@@ -187,7 +199,7 @@ const TradeLedger: React.FC = () => {
           <thead>
             <tr className="bg-gray-900/50 text-gray-500 text-[10px] font-black uppercase tracking-widest border-b border-gray-800">
               <th className="px-6 py-4">Status</th>
-              <th className="px-6 py-4">Health</th>
+              <th className="px-6 py-4">Health / Surge</th>
               <th className="px-6 py-4">Ticker</th>
               <th className="px-6 py-4">Contract</th>
               <th className="px-6 py-4">Efficiency</th>
@@ -242,13 +254,27 @@ const TradeLedger: React.FC = () => {
                       {trade.status === 'OPEN' && live ? (
                         <div className="flex flex-col gap-1">
                           <div className={`flex items-center gap-2 px-2 py-0.5 rounded-full border text-[8px] font-black uppercase tracking-widest w-fit ${
+                            live.stop_loss_hit ? 'bg-red-600/20 border-red-600 text-red-500 animate-bounce' :
                             live.kill_switch ? 'bg-red-600/20 border-red-600 text-red-500 animate-bounce' :
+                            live.health_status === 'SELL TO CLOSE' ? 'bg-red-500 text-white border-red-700' :
+                            live.health_status === 'GAMMA SURGE' ? 'bg-purple-600/20 border-purple-600 text-purple-400' :
                             live.health_status === 'VULNERABLE' ? 'bg-yellow-600/20 border-yellow-600 text-yellow-500' :
                             'bg-green-600/20 border-green-600 text-green-500'
                           }`}>
-                            {live.kill_switch ? <ShieldAlert size={10} /> : <Heart size={10} />}
-                            {live.kill_switch ? 'KILL SWITCH' : live.health_status}
+                            {live.stop_loss_hit || live.kill_switch ? <ShieldAlert size={10} /> : live.gamma_surge_active ? <Zap size={10} className="animate-pulse" /> : <Heart size={10} />}
+                            {live.stop_loss_hit ? 'STOP LOSS HIT' : live.health_status}
                           </div>
+                          {live.stagnation_warning && (
+                            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full border text-[8px] font-black uppercase tracking-widest w-fit bg-amber-500/10 border-amber-500/60 text-amber-400">
+                              <Hourglass size={9} className="animate-pulse" />
+                              STAGNANT · {live.days_open}d
+                            </div>
+                          )}
+                          {live.gamma_surge_active && (
+                            <span className="text-[7px] font-bold text-purple-400 uppercase tracking-widest ml-1">
+                              TS: ${live.trailing_stop.toFixed(2)}
+                            </span>
+                          )}
                           <span className="text-[9px] font-bold text-gray-500 ml-1">Δ {live.delta}</span>
                         </div>
                       ) : (
@@ -366,12 +392,12 @@ const TradeLedger: React.FC = () => {
                               <button
                                 onClick={() => handleClosePosition(trade.id)}
                                 className={`px-3 py-1 rounded border text-[10px] font-black uppercase tracking-widest transition-all mr-2 ${
-                                  live?.kill_switch 
+                                  live?.stop_loss_hit || live?.gamma_exit_signal || live?.kill_switch
                                     ? 'bg-red-600 text-white border-red-700 animate-pulse' 
                                     : 'bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white border-red-500/20'
                                 }`}
                               >
-                                {live?.kill_switch ? 'KILL NOW' : 'Close'}
+                                {live?.stop_loss_hit ? 'STOP HIT' : live?.gamma_exit_signal ? 'SURGE EXIT' : live?.kill_switch ? 'KILL NOW' : 'Close'}
                               </button>
                             )}
                             <button

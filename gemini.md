@@ -5,7 +5,7 @@
 - **Backend:** Python / Flask (Port 5002)
 - **Frontend:** React + Vite + Tailwind CSS (Port 5175)
 - **Data Source:** Tradier API (Live/Paper)
-- **Intelligence:** Gemini 1.5 Flash (via `gemini-flash-latest` alias)
+- **Intelligence:** Gemini 1.5 Flash (via modern `google-genai` SDK).
 - **Execution Model:** "Junior Analyst → Senior Partner" (Math-driven Leads → LLM-driven Synthesis).
 - **Verification:** "Quant Truth" Audit Framework (SOP for alignment verification).
 - **Resilience:** Fail-Safe Simulation Fallback for volatile API dependencies.
@@ -15,10 +15,11 @@
 - **Time Horizon:** 21 to 35 Days to Expiration (DTE).
 - **The "Gate" Logic:** 
     1. **Liquidity First:** Bid/Ask spread < 10% (Tighter 2% if VIX > 25). Open Interest > 500.
-    2. **Probability Second:** Target Delta between 0.45 and 0.60. (0.25 Hard Exit Floor).
-    3. **Efficiency Third:** Rank by Delta/Theta ratio (Maximize move vs. Minimize decay).
+    2. **Liquidity Gravity (Gate 1b):** Mandatory check for order book asymmetry (Ask Size < 3x Bid Size for Calls). Unified across all discovery endpoints.
+    3. **Probability Second:** Target Delta between 0.45 and 0.60. (0.25 Hard Exit Floor).
+    4. **Efficiency Third:** Rank by Delta/Theta ratio (Maximize move vs. Minimize decay).
 - **The "Fantastic 4-Sieve" (Universal Scanner):**
-    1. **Liquidity Lock:** Daily Volume >= 2,000,000 shares (5,000,000 if VIX > 25).
+    1. **Liquidity Lock:** Daily Volume >= 5,000,000 shares AND Option Volume >= 10,000.
     2. **Volatility Mismatch:** Historical Volatility (HV) > Implied Volatility (IV).
     3. **Fractal Squeeze:** Mandatory Daily Squeeze + optional Weekly Squeeze confirmation.
     4. **The Footprint:** Relative Volume (RVOL) >= 1.5.
@@ -32,17 +33,20 @@ The Gemini Intelligence layer must adopt the persona of a **Senior Quant Trader 
 - `GET /scan?tickers=S1,S2,S3`: **Lightweight Watchlist Scan**. (No Gemini Call).
 - `GET /scan/universal`: **Automated S&P 500 Scanner**. Multi-stage "Fantastic 4-Sieve" logic. Includes **VIX Kill-Zone** and **Liquidity Gravity (Gate 1b)** depth verification.
 - `GET /analyze?ticker=SYMBOL&centaur=true`: **Detailed Synthesis**. Calls Gemini for full Trade Plan. Supports **Centaur Handoff** to bypass IV simulation.
+- `POST /analyze/centaur`: **Centaur Ingestion Gate**. Accepts the normalized handoff JSON payload from Claude MCP, validates TTL, and maps parameters directly to options chain discovery.
 - `GET /journal/history`: Returns full history of logged paper trades.
 - `GET /journal/monitor`: **Institutional Delta Monitor**. Tracks live Greeks, Efficiency Parity, and enforces **Gamma Surge Trailing Stops**.
 - `PUT /journal/update/<id>`: Updates an existing journal entry.
 - `DELETE /journal/delete/<id>`: Removes a journal entry.
 - `PUT /journal/close/<id>`: Closes an open position and records final P/L.
+- `GET /tradier/ping`: **Tradier Connection Health Verification** endpoint. Validates token authorization and connectivity, returning account profile data.
 
 ## Quota Management (Gemini Free Tier)
-To ensure the system stays within the Gemini 1.5 Flash free quota:
+To ensure the system stays within the Gemini 1.5 Flash free quota and maintains high availability:
 - **Separation of Concerns:** The batch scanner and Universal scanner are math-only to preserve tokens.
 - **In-Memory Caching:** Analysis results are cached for 60 minutes per ticker.
 - **Fail-Safe Mechanism:** Automatic IV simulation if MarketData API quota is exhausted (203/401 handling).
+- **Deterministic Fallback:** If the Gemini API key is rate-limited (429) or experiences temporary outages/capacity overloads (503), the engine automatically falls back to generating a deterministic quant report in Python (`generate_deterministic_quant_report`) containing the mathematical trade parameters.
 
 ## Coding Standards
 - **Backend:** Use `python-dotenv` for all secrets; include 'Quant Reasoning' docstrings.
@@ -50,28 +54,24 @@ To ensure the system stays within the Gemini 1.5 Flash free quota:
 - **Intelligence:** All analysis must synthesize quant gates with institutional technicals.
 
 ## The Centaur Architecture: Bridging Data Gaps
-To perform as the Senior Quant and overcome local API limitations (exhausted IV quotas, lack of VoV, and blindspots in liquidity depth), the system strictly utilizes a "Centaur" hybrid model:
+To perform as the Senior Quant and overcome local API limitations (exhausted IV quotas, lack of VoV, and blindspots in liquidity depth), the system strictly utilizes a "Centaur" hybrid model divided into an external air-gapped MCP scanner and local validation:
 
-**Phase 1: The Air-Gap (External "Gem" Lead)**
-- **Role:** Macro Synthesizer & Volatility Purge.
-- **Data Source:** IBKR Mobile / OPRA Live Feed.
-- **Operations:** Processes **Sieve 1** (Massive Liquidity) and **Sieve 2** (Volatility Mismatch).
-- **High-Fidelity Gates (Proposed):** 
-    - **ADV (Stock):** > 5,000,000 shares.
-    - **Option Volume:** > 10,000 contracts/day.
-    - **Market Cap:** > $10 Billion.
-- **Handoff:** Identifies the top finalists and passes them to the local operator for "Centaur Mode" entry.
+**Stage 1 & 1.5: The Air-Gap (External "Gem" Lead - Claude MCP)**
+1. **IBKR Snapshot (Claude Skill):** 
+   - **Data Source:** IBKR Scanner. Filters the 3,700+ stock universe down to 3-4 finalists.
+   - **Operations:** Analyzes Volatility Regime, IVR (Implied Volatility Rank < 45), Flow, and Range Position.
+2. **IBKR History (Claude Skill):**
+   - **Data Source:** IBKR Client Portal API (via MCP).
+   - **Operations:** Collects raw historical data arrays, analyzes Trend direction (Price > SMA 200), Momentum, Squeeze compression, Support/Resistance levels, and Relative Volume (RVOL).
+   - **Handoff:** Generates and outputs a normalized JSON payload conforming to `CENTAUR_SCHEMA_v2.json`.
 
-**Phase 2: Local Compute (Options IQ Python Backend)**
-- **Role:** Kinetic Timing & Gamma Execution.
-- **Context:** Operates under the assumption that IV and Liquidity are *pre-verified* by the Gem.
+**Stage 2 & 3: Local Compute (Options IQ Python Backend & UI)**
+- **Ingestion:** Flask backend ([app.py](file:///Users/balajik/projects/options_iq_gemini/app.py)) accepts the JSON payload via `POST /analyze/centaur`, actively validates it using `jsonschema` against `CENTAUR_SCHEMA_v2.json` to fail loud (400) on malformed shapes, verifies timestamp TTL (30-min expiration), and maps pre-calculated indicators directly.
 - **Operations:** 
-    - **Sieve 3:** Fractal Squeeze (Price Compression Velocity).
-    - **Sieve 4:** Institutional RVOL (Volume Expansion/Relative Strength).
-    - **Gate 1b:** Liquidity Gravity (Bid/Ask size asymmetry check).
-- **Execution:** Once the trade is logged, the backend assumes total control, monitoring live Delta to trigger the **10% Gamma Surge Trailing Stop** when Delta crosses 0.70.
-    - *Note:* Surge activation is a **one-way latch** by design. Once the trailing stop is engaged, it remains active even if Delta subsequently drifts below 0.70, ensuring structural profits are protected.
+  - **Sieve 3:** Executes Fractal Squeeze calculations (via [quant_math.py](file:///Users/balajik/projects/options_iq_gemini/quant_math.py)).
+  - **Gate 1b:** Evaluates order book depth using [calculate_liquidity_gravity](file:///Users/balajik/projects/options_iq_gemini/quant_math.py#L112) (aborts bullish setups if Ask size >= 3x Bid size, with a 50-contract noise filter).
+  - **Greeks & Strikes:** Filters local options chain for 0.45 - 0.60 Delta and checks the 30-day earnings gate.
+- **Execution & Monitoring:** Commits verified trades to [trades.db](file:///Users/balajik/projects/options_iq_gemini/trades.db). The Delta Monitor tracks open positions, visually enforcing the 30% Hard Stop (`STOP LOSS HIT` alarm), the 5-day Inertia Trap (`STAGNANT` warning), the 0.25 Delta Hard-Stop, and the one-way 10% trailing stop once **Gamma Surge** is triggered (Delta >= 0.70).
+- **Telemetry:** In the event an options chain fails the institutional gates, the Centaur Ingestion Gate explicitly returns the rejection telemetry (failed OI, Delta, Spread, Gravity counts) to the UI to educate the trader.
 
-**The "Centaur Handoff" Logic:**
-When a ticker is entered via "Centaur Mode," the local engine bypasses the "Discovery" anxiety of IV simulation and focuses exclusively on the mathematical precursor to volatility expansion (The Kinetic Squeeze).
 

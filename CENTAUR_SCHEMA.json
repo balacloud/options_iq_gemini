@@ -1,0 +1,14 @@
+{
+  "session_date": "2026-06-16",
+  "regime": "STANDARD",
+  "finalists": [
+    {
+      "ticker": "SYMBOL",
+      "ivr": 22.5,
+      "iv_hv_ratio": 85.0,
+      "trend_200sma": "UP",
+      "earnings_date": "2026-08-15",
+      "radar_notes": "Context from IBKR Radar"
+    }
+  ]
+}
