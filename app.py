@@ -808,21 +808,30 @@ def analyze_centaur():
             "volume_breakout": tech_data.get("rvol_mcp", 0) >= 1.5 if tech_data.get("rvol_mcp") is not None else False
         }
         
-        # 5. Extract IV Rank (pre-verified by IBKR MCP)
-        iv_rank = vol_data.get("iv_rank_52w", "IBKR_VERIFIED")
+        # 5. Extract IV Rank. Golden Rule: return null, not a plausible fake.
+        # A missing/non-numeric iv_rank_52w must fail loud (MISSING_IVR) — never
+        # default to a sentinel that reads as pre-verified. The jsonschema gate
+        # requires this field, but validation is skipped if CENTAUR_SCHEMA failed
+        # to load, so this guard must stand on its own. (Session 21 relay, item 2)
+        iv_rank = vol_data.get("iv_rank_52w")
         earnings_date = get_earnings_date(ticker) # Verify locally for TBLA rule safety
-        
+
+        try:
+            iv_rank = float(iv_rank)
+        except (TypeError, ValueError):
+            return jsonify({
+                "status": "error",
+                "error": "MISSING_IVR",
+                "message": f"Stand down. {ticker} payload is missing a numeric volatility.iv_rank_52w (got {iv_rank!r}). The volatility edge cannot be verified."
+            }), 400
+
         # FABLE FIX #4: Hard Gate on IVR
-        if iv_rank != "IBKR_VERIFIED" and iv_rank is not None:
-            try:
-                if float(iv_rank) > 45:
-                    return jsonify({
-                        "status": "error",
-                        "error": "EDGE_VIOLATION",
-                        "message": f"Stand down. {ticker} IV Rank is {iv_rank} (> 45). Volatility is too high to buy debit options."
-                    }), 400
-            except ValueError:
-                pass
+        if iv_rank > 45:
+            return jsonify({
+                "status": "error",
+                "error": "EDGE_VIOLATION",
+                "message": f"Stand down. {ticker} IV Rank is {iv_rank} (> 45). Volatility is too high to buy debit options."
+            }), 400
                 
         # FABLE FIX #3: Extract Portfolio Context
         portfolio_data = payload_details.get("portfolio")
@@ -945,93 +954,108 @@ def journal_monitor():
         
         monitored_results = []
         for trade in open_trades:
-            occ = trade.get("occ_symbol")
-            quote = quotes_map.get(occ)
-            if not quote: continue
-
-            greeks = quote.get("greeks", {})
-            delta = abs(float(greeks.get("delta", 0)))
-            theta = abs(float(greeks.get("theta", 0)))
-            current_price = float(quote.get("last", 0))
-            
-            # PHASE 11: Gamma Surge & Trailing Stop Logic
-            hwm = trade.get("high_water_mark") if trade.get("high_water_mark") is not None else current_price
-            surge_active = bool(trade.get("gamma_surge_active", 0))
-            
-            # Update High Water Mark
-            if current_price > hwm:
-                hwm = current_price
-            
-            # Activate Gamma Surge if Delta >= 0.70
-            if delta >= 0.70:
-                surge_active = True
-            
-            # Calculate Trailing Stop (10% drawdown from HWM)
-            # Only relevant if in surge mode
-            trailing_stop = hwm * 0.90
-            exit_signal = surge_active and (current_price <= trailing_stop)
-            
-            # Persist the dynamic state
-            database.update_gamma_surge_state(trade["id"], hwm, 1 if surge_active else 0)
-
-            # Calculate Efficiency Ratio (Delta/Theta)
-            efficiency = delta / theta if theta > 0 else 0
-            
-            # P/L Calculation (PHASE 12: Zero/Null Safety check to prevent ZeroDivisionError and false 1.0 baseline)
-            entry = trade.get("entry_price")
-            if entry is not None and entry > 0:
-                unrealized_pl = ((current_price - entry) / entry) * 100
-            else:
-                unrealized_pl = 0.0
-
-            # Stagnation Warning (Audit Finding #3, July 1 2026)
-            # Flags positions open >= 5 days without hitting target or stop — inertia trap.
-            trade_timestamp_str = trade.get("timestamp", "")
+            # Session 21 relay, Rule 2: one dead quote must skip one row — never
+            # 500 the whole monitor. FWD_TEST rows skew illiquid by design, so
+            # null greeks / null last are expected inputs here, not anomalies.
             try:
-                trade_open_since = datetime.strptime(trade_timestamp_str, "%Y-%m-%d %H:%M:%S")
-                days_open = (datetime.now() - trade_open_since).days
-            except Exception:
-                days_open = 0
-            stagnation_warning = days_open >= 5
+                occ = trade.get("occ_symbol")
+                quote = quotes_map.get(occ)
+                if not quote: continue
 
-            # Determine Health Status
-            health_status = "HEALTHY"
-            
-            # Check for Stop Loss Breach (30% Hard Stop or Custom)
-            stop_loss = trade.get("stop_loss")
-            stop_loss_hit = False
-            if stop_loss is not None and stop_loss > 0 and current_price <= stop_loss:
-                stop_loss_hit = True
+                # Tradier returns "greeks": null (key present) for illiquid
+                # strikes — .get("greeks", {}) does NOT cover that case.
+                greeks = quote.get("greeks") or {}
+                delta = abs(float(greeks.get("delta") or 0))
+                theta = abs(float(greeks.get("theta") or 0))
 
-            if delta < 0.25: health_status = "KILL SWITCH"
-            elif delta < 0.35: health_status = "VULNERABLE"
-            
-            if surge_active:
-                health_status = "GAMMA SURGE"
-                if exit_signal: health_status = "SELL TO CLOSE"
-                
-            if stop_loss_hit:
-                health_status = "SELL TO CLOSE"
+                last = quote.get("last")
+                if last is None:
+                    # No live mark. Coercing to 0.0 would false-trigger the
+                    # stop-loss alarm (0 <= stop), so skip the row entirely.
+                    continue
+                current_price = float(last)
 
-            monitored_results.append({
-                "id": trade["id"],
-                "ticker": trade["ticker"],
-                "contract": trade["contract_details"],
-                "current_price": current_price,
-                "unrealized_pl": round(unrealized_pl, 2),
-                "delta": round(delta, 3),
-                "theta": round(theta, 3),
-                "efficiency": round(efficiency, 3),
-                "health_status": health_status,
-                "kill_switch": delta < 0.25,
-                "gamma_surge_active": surge_active,
-                "high_water_mark": round(hwm, 2),
-                "trailing_stop": round(trailing_stop, 2),
-                "gamma_exit_signal": exit_signal,
-                "days_open": days_open,
-                "stagnation_warning": stagnation_warning,
-                "stop_loss_hit": stop_loss_hit
-            })
+                # PHASE 11: Gamma Surge & Trailing Stop Logic
+                hwm = trade.get("high_water_mark") if trade.get("high_water_mark") is not None else current_price
+                surge_active = bool(trade.get("gamma_surge_active", 0))
+
+                # Update High Water Mark
+                if current_price > hwm:
+                    hwm = current_price
+
+                # Activate Gamma Surge if Delta >= 0.70
+                if delta >= 0.70:
+                    surge_active = True
+
+                # Calculate Trailing Stop (10% drawdown from HWM)
+                # Only relevant if in surge mode
+                trailing_stop = hwm * 0.90
+                exit_signal = surge_active and (current_price <= trailing_stop)
+
+                # Persist the dynamic state
+                database.update_gamma_surge_state(trade["id"], hwm, 1 if surge_active else 0)
+
+                # Calculate Efficiency Ratio (Delta/Theta)
+                efficiency = delta / theta if theta > 0 else 0
+
+                # P/L Calculation (PHASE 12: Zero/Null Safety check to prevent ZeroDivisionError and false 1.0 baseline)
+                entry = trade.get("entry_price")
+                if entry is not None and entry > 0:
+                    unrealized_pl = ((current_price - entry) / entry) * 100
+                else:
+                    unrealized_pl = 0.0
+
+                # Stagnation Warning (Audit Finding #3, July 1 2026)
+                # Flags positions open >= 5 days without hitting target or stop — inertia trap.
+                trade_timestamp_str = trade.get("timestamp", "")
+                try:
+                    trade_open_since = datetime.strptime(trade_timestamp_str, "%Y-%m-%d %H:%M:%S")
+                    days_open = (datetime.now() - trade_open_since).days
+                except Exception:
+                    days_open = 0
+                stagnation_warning = days_open >= 5
+
+                # Determine Health Status
+                health_status = "HEALTHY"
+
+                # Check for Stop Loss Breach (30% Hard Stop or Custom)
+                stop_loss = trade.get("stop_loss")
+                stop_loss_hit = False
+                if stop_loss is not None and stop_loss > 0 and current_price <= stop_loss:
+                    stop_loss_hit = True
+
+                if delta < 0.25: health_status = "KILL SWITCH"
+                elif delta < 0.35: health_status = "VULNERABLE"
+
+                if surge_active:
+                    health_status = "GAMMA SURGE"
+                    if exit_signal: health_status = "SELL TO CLOSE"
+
+                if stop_loss_hit:
+                    health_status = "SELL TO CLOSE"
+
+                monitored_results.append({
+                    "id": trade["id"],
+                    "ticker": trade["ticker"],
+                    "contract": trade["contract_details"],
+                    "current_price": current_price,
+                    "unrealized_pl": round(unrealized_pl, 2),
+                    "delta": round(delta, 3),
+                    "theta": round(theta, 3),
+                    "efficiency": round(efficiency, 3),
+                    "health_status": health_status,
+                    "kill_switch": delta < 0.25,
+                    "gamma_surge_active": surge_active,
+                    "high_water_mark": round(hwm, 2),
+                    "trailing_stop": round(trailing_stop, 2),
+                    "gamma_exit_signal": exit_signal,
+                    "days_open": days_open,
+                    "stagnation_warning": stagnation_warning,
+                    "stop_loss_hit": stop_loss_hit
+                })
+            except Exception as row_err:
+                print(f"Monitor row error for trade {trade.get('id')} ({trade.get('occ_symbol')}): {row_err}")
+                continue
 
         return jsonify(monitored_results)
     except Exception as e:
