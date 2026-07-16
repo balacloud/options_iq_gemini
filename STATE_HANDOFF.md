@@ -1,5 +1,5 @@
 # OPTIONS IQ: GEMINI STATE HANDOFF
-> **Auto-Generated on:** 2026-07-16 14:13:58
+> **Auto-Generated on:** 2026-07-16 14:26:41
 > **Purpose:** Single source of truth for the next Gemini session. Read this file immediately upon connecting to understand the exact state of the project.
 
 ---
@@ -48,4 +48,4 @@
 ## 4. 🛰️ The Centaur Bridge (Stage 1 to Stage 2)
 - **Schema:** `Docs/CENTAUR_SCHEMA_v2.json`
 - **Ingestion:** `POST /analyze/centaur` (Strict jsonschema validation active, TTL: 30-min).
-- **Hard Gates:** iv_hv_ratio >= 1.0 (Edge Violation), IVR > 45 (Volatility Tax).
+- **Hard Gates:** iv_hv_ratio >= 100.0 (Edge Violation), IVR > 45 (Volatility Tax).

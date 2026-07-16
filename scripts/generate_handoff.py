@@ -88,7 +88,7 @@ def generate_handoff():
 ## 4. 🛰️ The Centaur Bridge (Stage 1 to Stage 2)
 - **Schema:** `Docs/CENTAUR_SCHEMA_v2.json`
 - **Ingestion:** `POST /analyze/centaur` (Strict jsonschema validation active, TTL: 30-min).
-- **Hard Gates:** iv_hv_ratio >= 1.0 (Edge Violation), IVR > 45 (Volatility Tax).
+- **Hard Gates:** iv_hv_ratio >= 100.0 (Edge Violation), IVR > 45 (Volatility Tax).
 """
 
     out_path = os.path.join(REPO_ROOT, "STATE_HANDOFF.md")
