@@ -176,6 +176,32 @@ def close_trade(trade_id, exit_price):
     
     conn.close()
 
+def resolve_trade(trade_id, exit_price, status='CLOSED'):
+    """
+    Safely resolves a trade without overwriting other fields (Hub Forward Testing).
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    
+    # First, get the entry_price to calculate final_pl
+    cursor.execute('SELECT entry_price FROM paper_trades WHERE id = ?', (trade_id,))
+    row = cursor.fetchone()
+    
+    if row:
+        entry_price = row[0]
+        # Calculate Percentage P/L: ((Exit - Entry) / Entry) * 100
+        final_pl = ((exit_price - entry_price) / entry_price) * 100 if entry_price > 0 else 0
+        
+        cursor.execute('''
+            UPDATE paper_trades 
+            SET status = ?, exit_price = ?, final_pl = ?
+            WHERE id = ?
+        ''', (status, exit_price, round(final_pl, 2), trade_id))
+        
+        conn.commit()
+    
+    conn.close()
+
 def get_trade_by_id(trade_id):
     """Fetches a specific trade by ID."""
     conn = sqlite3.connect(DB_PATH)

@@ -1124,6 +1124,24 @@ def journal_close(trade_id):
         return jsonify({"status": "success"})
     except Exception as e: return jsonify({"status": "error", "message": str(e)}), 500
 
+@app.route("/journal/resolve/<int:trade_id>", methods=["PATCH"])
+def journal_resolve(trade_id):
+    """
+    Safely resolves a trade by updating only the status and exit_price,
+    preventing null-overwrites of other fields during Hub automation.
+    """
+    data = request.json
+    exit_price = data.get("exit_price")
+    status = data.get("status", "CLOSED")
+    if exit_price is None: 
+        return jsonify({"status": "error", "message": "Exit price is required"}), 400
+    try:
+        database.resolve_trade(trade_id, float(exit_price), status)
+        return jsonify({"status": "success"})
+    except Exception as e: 
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @app.route("/tradier/ping", methods=["GET"])
 def ping_tradier():
     """
