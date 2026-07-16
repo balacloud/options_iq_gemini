@@ -222,6 +222,7 @@ def get_quant_options(ticker, max_spread=0.10, return_reasons=False, trade_direc
                 
                 if pass_oi and pass_spread and pass_delta and passes_gravity:
                     efficiency = delta / theta if theta > 0 else 0
+                    mid_iv = float(greeks.get("mid_iv", 0))
                     all_filtered_options.append({
                         "symbol": opt.get("symbol"),
                         "strike": opt.get("strike"),
@@ -236,6 +237,7 @@ def get_quant_options(ticker, max_spread=0.10, return_reasons=False, trade_direc
                         "volume": vol,
                         "delta": delta,
                         "theta": theta,
+                        "mid_iv": mid_iv,
                         "efficiency": round(efficiency, 4)
                     })
         all_filtered_options.sort(key=lambda x: x["efficiency"], reverse=True)
@@ -533,14 +535,15 @@ def scan_universal():
     PHASE 10: VIX Kill-Zone Integration.
     """
     try:
-        spy_vol = get_marketdata_volatility("SPY")
+        from scan_queries import build_universal_query, parse_tv_results
+        
         direction = request.args.get("direction", "bullish").lower()
         sieve_volm = request.args.get("sieve_volm", "true").lower() == "true"
         sieve_fractal = request.args.get("sieve_fractal", "true").lower() == "true"
+        sieve_weekly_squeeze = request.args.get("sieve_weekly_squeeze", "false").lower() == "true"
         sieve_vol = request.args.get("sieve_vol", "true").lower() == "true"
 
         # PHASE 10: VIX Kill-Zone Logic
-        # Indices in Tradier are often prefaced with $
         vix_price = get_last_price("VIX") or get_last_price("$VIX")
         if vix_price is None:
             print("WARNING: Could not fetch VIX. Defaulting to 15.0 (Kill-Zone INACTIVE).")
@@ -549,13 +552,7 @@ def scan_universal():
         kill_zone_active = vix_price > 25.0
         
         # PHASE 12: High-Fidelity Absolute Gates
-        # Minimum Stock Volume: 5,000,000 (VIX-independent)
-        # Minimum Option Volume: 10,000 (Institutional Conviction)
-        min_adv = 5000000
         min_option_vol = 10000
-        
-        # Phase 10: VIX Kill-Zone Spread Logic
-        # If VIX > 25, we require tighter spreads (2%)
         max_spread = 0.02 if kill_zone_active else 0.10
 
         # Diagnostic Telemetry
@@ -563,122 +560,99 @@ def scan_universal():
             "vix_level": vix_price,
             "kill_zone_active": kill_zone_active,
             "total_candidates": 0,
-            "failed_iv_rank": 0,
+            "failed_iv_rank": 0, # Not checked in auto-scanner anymore, hub checks this
             "failed_volm_mismatch": 0,
             "failed_squeeze": 0,
-            "failed_rvol": 0,
+            "failed_rvol": 0, # Handled by TV
             "failed_liquidity": 0,
             "passed": 0
         }
 
-        query = (Query()
-                 .set_index('SYML:SP;SPX')
-                 .select('name', 'close', 'volume', 'SMA50', 'SMA200', 'RSI', 'ADX', 'relative_volume_10d_calc'))
+        query = build_universal_query(direction=direction, sieve_vol=sieve_vol, limit=50)
+        raw_results = query.get_scanner_data()[1]
+        tv_candidates = parse_tv_results(raw_results)
+        telemetry["total_candidates"] = len(tv_candidates)
         
-        # Enforce dynamic volume gate (Broad Net)
-        query = query.where(col('volume') >= min_adv)
-
-        # Broad Net: Use TV 10-day RVOL as a pre-filter (lower threshold to 1.2 to ensure 20-day Tradier catch)
-        rvol_broad = 1.2 if sieve_vol else 1.0
-        query = query.where(col('relative_volume_10d_calc') >= rvol_broad)
-
-        if direction == 'bullish':
-            query = query.where(col('close') > col('SMA50'), col('SMA50') > col('SMA200'), col('RSI') >= 50)
-        elif direction == 'bearish':
-            query = query.where(col('close') < col('SMA50'), col('SMA50') < col('SMA200'), col('RSI') <= 50)
-
-        query = query.order_by('relative_volume_10d_calc', ascending=False)
-        tv_results = query.limit(10).get_scanner_data()[1]
-        telemetry["total_candidates"] = len(tv_results)
-        
-        spy_history = get_historical_data('SPY')
+        spy_history = get_historical_data('SPY') if sieve_fractal else None
         universal_candidates = []
 
-        def process_ticker(row):
-            ticker = row.get('name')
-            if not ticker: return None
-            if ":" in ticker: ticker = ticker.split(":")[-1]
+        def process_ticker(candidate):
+            ticker = candidate['ticker']
 
-            # 1. Armor Gate: IV Rank < 45
-            vol_data = get_marketdata_volatility(ticker)
-            iv_rank = vol_data["iv_rank"]
-            if iv_rank is None or iv_rank >= 45:
-                telemetry["failed_iv_rank"] += 1
-                return None
+            # Sieve 3: Squeeze (Still computed locally since it needs 60-day percentile)
+            if sieve_fractal:
+                history_daily = get_historical_data(ticker, interval='daily')
+                if not history_daily: return None
+                
+                technicals_daily = analyze_technicals(history_daily, spy_history)
+                if not technicals_daily['is_compressed']:
+                    telemetry["failed_squeeze"] += 1
+                    return None
+                    
+                if sieve_weekly_squeeze:
+                    history_weekly = get_historical_data(ticker, interval='weekly')
+                    if history_weekly:
+                        technicals_weekly = analyze_technicals(history_weekly, spy_history)
+                        if not technicals_weekly['is_compressed']:
+                            telemetry["failed_squeeze"] += 1
+                            return None
 
-            history_daily = get_historical_data(ticker, interval='daily')
-            if not history_daily: return None
-
-            # 2. Sieve 2: Mismatch (HV > IV)
-            hv = calculate_historical_volatility(history_daily)
-            iv = vol_data["iv"]
-            if sieve_volm and (iv is None or hv <= iv):
-                telemetry["failed_volm_mismatch"] += 1
-                return None
-
-            # 3. Sieve 3: Squeeze
-            technicals_daily = analyze_technicals(history_daily, spy_history)
-            if sieve_fractal and not technicals_daily['is_compressed']:
-                telemetry["failed_squeeze"] += 1
-                return None
-
-            # 4. Sieve 4: Volume Conviction (Standardized 20-day Tradier calc)
-            if sieve_vol and not technicals_daily['volume_breakout']:
-                telemetry["failed_rvol"] += 1
-                return None
-
-            # 5. Efficiency/Liquidity Gate (PHASE 12: High-Fidelity Options Gate)
-            options = get_quant_options(ticker)
+            # Sieve 5 / Phase 12: High-Fidelity Options Gate
+            trade_dir = "BULLISH" if direction == "bullish" else "BEARISH"
+            options = get_quant_options(ticker, max_spread=max_spread, trade_direction=trade_dir)
             if not options:
                 telemetry["failed_liquidity"] += 1
                 return None
+                
+            # Filter options by direction (safety)
+            if trade_dir == "BULLISH":
+                options = [o for o in options if o.get("type", "").upper() == "CALL"]
+            elif trade_dir == "BEARISH":
+                options = [o for o in options if o.get("type", "").upper() == "PUT"]
             
-            # PHASE 12: Enforce 10k Option Volume Gate
-            # We check the total volume of the chain to ensure institutional presence
-            total_option_vol = sum(o.get('volume', 0) for o in options)
-            if total_option_vol < min_option_vol:
+            if not options:
                 telemetry["failed_liquidity"] += 1
                 return None
                 
-            # Filter options by dynamic spread (max_spread)
-            liquid_options = [o for o in options if o.get("spread", 1.0) <= max_spread]
-            if not liquid_options:
-                telemetry["failed_liquidity"] += 1
-                return None
-
-            # Phase 11: Liquidity Gravity Gate (Gate 1b)
-            # Ensure the top efficient option passes the gravity test
-            top_option = liquid_options[0]
-            trade_dir = "BULLISH" if direction == "bullish" else "BEARISH"
+            # Liquidity Gravity Gate (Gate 1b)
+            top_option = options[0]
             if not calculate_liquidity_gravity(top_option.get("bid_size", 0), top_option.get("ask_size", 0), trade_dir):
                 telemetry["failed_liquidity"] += 1
                 return None
 
-            efficiency = top_option.get("efficiency", 0)
-            
+            # Sieve 2: Mismatch (HV > IV)
+            # Use TradingView's Volatility.D (which is Daily) as HV and annualize it, and Tradier's Option mid_iv as IV
+            import math
+            hv = (candidate['volatility_d'] / 100.0) * math.sqrt(252) if candidate['volatility_d'] else calculate_historical_volatility(get_historical_data(ticker))
+            iv = top_option.get("mid_iv", 0)
+            if sieve_volm and (iv == 0 or hv <= iv):
+                telemetry["failed_volm_mismatch"] += 1
+                return None
+
             telemetry["passed"] += 1
             return {
                 "ticker": ticker,
-                "name": row.get('name'),
-                "price": float(row.get('close')),
-                "rsi": technicals_daily['rsi'],
-                "trend": technicals_daily['trend'],
-                "iv_rank": iv_rank,
+                "name": candidate['name'],
+                "price": candidate['price'],
+                "rsi": candidate['rsi'],
+                "trend": "UPTREND" if direction == 'bullish' else "DOWNTREND",
+                "iv_rank": 0, # Sentinel: Manual verification needed via Hub
                 "hv": round(hv * 100, 2),
                 "iv": round(iv * 100, 2) if iv else 0,
-                "relative_volume": float(row.get('relative_volume_10d_calc')),
-                "efficiency": efficiency,
-                "signals": ["Real Vol Data"] if not vol_data.get("is_simulated") else ["Simulated Vol Data"],
+                "relative_volume": candidate['rvol'],
+                "efficiency": top_option.get("efficiency", 0),
+                "signals": ["TV Volatility Engine", "Tradier Pricing"],
                 "kill_zone_active": kill_zone_active
             }
 
         with ThreadPoolExecutor(max_workers=10) as executor:
-            futures = [executor.submit(process_ticker, row) for _, row in tv_results.iterrows()]
+            futures = [executor.submit(process_ticker, c) for c in tv_candidates]
             for future in futures:
                 try:
                     res = future.result()
                     if res: universal_candidates.append(res)
-                except: continue
+                except Exception as e:
+                    print(f"Error processing ticker: {e}")
 
         universal_candidates.sort(key=lambda x: x["efficiency"], reverse=True)
         
@@ -729,8 +703,15 @@ def analyze_centaur():
         try:
             # Python 3.9 compatible ISO format parsing
             payload_time = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+            
+            if payload_time.tzinfo is None:
+                return jsonify({"status": "error", "error": "INVALID_TIMESTAMP", "message": "Timestamp must be timezone-aware."}), 400
+                
             current_time = datetime.now(payload_time.tzinfo)
             elapsed_seconds = (current_time - payload_time).total_seconds()
+            
+            if elapsed_seconds < 0:
+                return jsonify({"status": "error", "error": "INVALID_TIMESTAMP", "message": "Timestamp is in the future."}), 400
             
             # Reject if older than 30 minutes (1800 seconds)
             if elapsed_seconds > 1800:
@@ -747,126 +728,147 @@ def analyze_centaur():
         if not finalists:
             return jsonify({"status": "error", "message": "No finalists found in handoff payload"}), 400
             
-        # Process the first finalist (directional builder targets one symbol per run).
-        # Audit Finding #4 (July 1 2026): surface skipped finalists instead of silently dropping.
+        # Audit Finding #4 (July 1 2026): Loop support
         finalist_keys = list(finalists.keys())
-        ticker = finalist_keys[0]
-        payload_details = finalists[ticker]
-        skipped_finalists = finalist_keys[1:]
-
-        ticker = ticker.upper()
+        last_error_response = None
         
-        # FABLE FIX #2: Hard Gate on IV/HV Ratio (The Core Edge)
-        vol_data = payload_details.get("volatility", {})
-        iv_hv_ratio = vol_data.get("iv_hv_ratio")
-        if iv_hv_ratio is not None and float(iv_hv_ratio) >= 1.0:
-            return jsonify({
-                "status": "error",
-                "error": "EDGE_VIOLATION",
-                "message": f"Stand down. {ticker} IV/HV ratio is {iv_hv_ratio} (>= 1.0). Options are structurally overpriced."
-            }), 400
+        for ticker in finalist_keys:
+            payload_details = finalists[ticker]
+            skipped_finalists = [k for k in finalist_keys if k != ticker]
+            ticker = ticker.upper()
+        
+            # FABLE FIX #2: Hard Gate on IV/HV Ratio (The Core Edge)
+            vol_data = payload_details.get("volatility", {})
+            iv_hv_ratio = vol_data.get("iv_hv_ratio")
+            if iv_hv_ratio is not None and float(iv_hv_ratio) >= 100.0:
+                last_error_response = jsonify({
+                    "status": "error",
+                    "error": "EDGE_VIOLATION",
+                    "message": f"Stand down. {ticker} IV/HV ratio is {iv_hv_ratio} (>= 100.0). Options are structurally overpriced."
+                }), 400
+                continue
 
-        # FABLE FIX #1: Extract Trade Direction
-        trade_direction = payload_details.get("trade_direction")
+            # FABLE FIX #1: Extract Trade Direction
+            trade_direction = payload_details.get("trade_direction")
 
-        last_price = payload_details.get("price_last")
-        if not last_price:
-            last_price = get_last_price(ticker)
+            last_price = payload_details.get("price_last")
             if not last_price:
-                return jsonify({"status": "error", "message": f"Could not resolve price for {ticker}"}), 400
-                
-        # 3. Pull options chain from Tradier (filtered by DTE, spread, delta, gravity, direction)
-        vol_regime = data.get("volatility_regime", "STANDARD")
-        max_spread = 0.02 if vol_regime == "HIGH-FEAR" else 0.10
-        # Stage 2.5: Tradier Chain Match & Filter
-        options, stats = get_quant_options(ticker, max_spread=max_spread, return_reasons=True, trade_direction=trade_direction)
-        
-        # Safety/Contract validation: guarantee no mismatched option types get through
-        if trade_direction and options:
-            if trade_direction.upper() == "BULLISH":
-                options = [o for o in options if o["type"].upper() == "CALL"]
-            elif trade_direction.upper() == "BEARISH":
-                options = [o for o in options if o["type"].upper() == "PUT"]
-
-        if not options:
-            msg = f"No high-precision options found for {ticker} within Delta/DTE/Spread gates."
-            if stats.get("total", 0) > 0:
-                msg += f" (Checked {stats['total']} contracts. Rejections: {stats['oi']} failed OI>500, {stats['spread']} failed Spread<{int(max_spread*100)}%, {stats['delta']} failed 0.45-0.60 Delta, {stats['gravity']} failed Liquidity Gravity)"
-            elif "msg" in stats:
-                msg += f" ({stats['msg']})"
-            return jsonify({"status": "error", "message": msg}), 404
+                last_price = get_last_price(ticker)
+                if not last_price:
+                    last_error_response = jsonify({"status": "error", "message": f"Could not resolve price for {ticker}"}), 400
+                continue
+                    
+            # 3. Pull options chain from Tradier (filtered by DTE, spread, delta, gravity, direction)
+            vol_regime = data.get("volatility_regime", "STANDARD")
+            max_spread = 0.02 if vol_regime == "HIGH-FEAR" else 0.10
+            # Stage 2.5: Tradier Chain Match & Filter
+            options, stats = get_quant_options(ticker, max_spread=max_spread, return_reasons=True, trade_direction=trade_direction)
             
-        # 4. Extract pre-calculated technicals from Claude MCP
-        tech_data = payload_details.get("technical", {})
-        vol_data = payload_details.get("volatility", {})
-        
-        technicals = {
-            "rsi": tech_data.get("rsi_14"),
-            "trend": payload_details.get("trend_label", "UNKNOWN"),
-            "is_compressed": tech_data.get("ttm_squeeze") == "FIRING",
-            "outperforming": payload_details.get("price_vs_sma200_pct", 0) > 0,
-            "volume_breakout": tech_data.get("rvol_mcp", 0) >= 1.5 if tech_data.get("rvol_mcp") is not None else False
-        }
-        
-        # 5. Extract IV Rank. Golden Rule: return null, not a plausible fake.
-        # A missing/non-numeric iv_rank_52w must fail loud (MISSING_IVR) — never
-        # default to a sentinel that reads as pre-verified. The jsonschema gate
-        # requires this field, but validation is skipped if CENTAUR_SCHEMA failed
-        # to load, so this guard must stand on its own. (Session 21 relay, item 2)
-        iv_rank = vol_data.get("iv_rank_52w")
-        earnings_date = get_earnings_date(ticker) # Verify locally for TBLA rule safety
+            # Safety/Contract validation: guarantee no mismatched option types get through
+            if trade_direction and options:
+                if trade_direction.upper() == "BULLISH":
+                    options = [o for o in options if o["type"].upper() == "CALL"]
+                elif trade_direction.upper() == "BEARISH":
+                    options = [o for o in options if o["type"].upper() == "PUT"]
 
-        try:
-            iv_rank = float(iv_rank)
-        except (TypeError, ValueError):
-            return jsonify({
-                "status": "error",
-                "error": "MISSING_IVR",
-                "message": f"Stand down. {ticker} payload is missing a numeric volatility.iv_rank_52w (got {iv_rank!r}). The volatility edge cannot be verified."
-            }), 400
-
-        # FABLE FIX #4: Hard Gate on IVR
-        if iv_rank > 45:
-            return jsonify({
-                "status": "error",
-                "error": "EDGE_VIOLATION",
-                "message": f"Stand down. {ticker} IV Rank is {iv_rank} (> 45). Volatility is too high to buy debit options."
-            }), 400
+            if not options:
+                msg = f"No high-precision options found for {ticker} within Delta/DTE/Spread gates."
+                if stats.get("total", 0) > 0:
+                    msg += f" (Checked {stats['total']} contracts. Rejections: {stats['oi']} failed OI>500, {stats['spread']} failed Spread<{int(max_spread*100)}%, {stats['delta']} failed 0.45-0.60 Delta, {stats['gravity']} failed Liquidity Gravity)"
+                elif "msg" in stats:
+                    msg += f" ({stats['msg']})"
+                last_error_response = jsonify({"status": "error", "message": msg}), 404
+                continue
                 
-        # FABLE FIX #3: Extract Portfolio Context
-        portfolio_data = payload_details.get("portfolio")
-        
-        # 6. Run Gemini Synthesis
-        analysis = analyze_options_with_gemini(
-            ticker=ticker,
-            last_price=last_price,
-            options=options,
-            iv_rank=iv_rank,
-            technicals=technicals,
-            earnings_date=earnings_date,
-            portfolio_data=portfolio_data
-        )
-        
-        return jsonify({
-            "ticker": ticker,
-            "last_price": last_price,
-            "rsi": technicals["rsi"],
-            "trend": technicals["trend"],
-            "outperforming": technicals["outperforming"],
-            "volume_breakout": technicals["volume_breakout"],
-            "is_compressed": technicals["is_compressed"],
-            "iv_rank": iv_rank,
-            "earnings_date": earnings_date,
-            "quant_candidates": options,
-            "intelligence_report": analysis,
-            "signals": ["CENTAUR: IBKR Verified IV", f"RVOL: {tech_data.get('rvol_mcp', 'N/A')}"],
-            "is_centaur": True,
-            "skipped_finalists": skipped_finalists if skipped_finalists else None,
-            "multi_finalist_warning": (
-                f"\u26a0\ufe0f Payload contained {len(finalist_keys)} finalists. Only '{ticker}' was processed. "
-                f"Re-run POST /analyze/centaur separately for each finalist: {skipped_finalists}"
-            ) if skipped_finalists else None
-        })
+            # 4. Extract pre-calculated technicals from Claude MCP
+            tech_data = payload_details.get("technical", {})
+            vol_data = payload_details.get("volatility", {})
+            
+            rvol_raw = tech_data.get("rvol_mcp")
+            try:
+                if rvol_raw is None:
+                    volume_breakout = False
+                elif isinstance(rvol_raw, str):
+                    # In case of "NA_MARKET_JUST_OPENED" or "0.30_LOW", extract float if possible
+                    import re
+                    match = re.search(r"([0-9]*\.?[0-9]+)", rvol_raw)
+                    volume_breakout = float(match.group(1)) >= 1.5 if match else False
+                else:
+                    volume_breakout = float(rvol_raw) >= 1.5
+            except (ValueError, TypeError):
+                volume_breakout = False
+
+            technicals = {
+                "rsi": tech_data.get("rsi_14"),
+                "trend": payload_details.get("trend_label", "UNKNOWN"),
+                "is_compressed": tech_data.get("ttm_squeeze") == "FIRING",
+                "outperforming": payload_details.get("price_vs_sma200_pct", 0) > 0,
+                "volume_breakout": volume_breakout
+            }
+            
+            # 5. Extract IV Rank. Golden Rule: return null, not a plausible fake.
+            # A missing/non-numeric iv_rank_52w must fail loud (MISSING_IVR) — never
+            # default to a sentinel that reads as pre-verified. The jsonschema gate
+            # requires this field, but validation is skipped if CENTAUR_SCHEMA failed
+            # to load, so this guard must stand on its own. (Session 21 relay, item 2)
+            iv_rank = vol_data.get("iv_rank_52w")
+            earnings_date = get_earnings_date(ticker) # Verify locally for TBLA rule safety
+
+            try:
+                iv_rank = float(iv_rank)
+            except (TypeError, ValueError):
+                last_error_response = jsonify({
+                    "status": "error",
+                    "error": "MISSING_IVR",
+                    "message": f"Stand down. {ticker} payload is missing a numeric volatility.iv_rank_52w (got {iv_rank!r}). The volatility edge cannot be verified."
+                }), 400
+                continue
+
+            # FABLE FIX #4: Hard Gate on IVR
+            if iv_rank > 45:
+                last_error_response = jsonify({
+                    "status": "error",
+                    "error": "EDGE_VIOLATION",
+                    "message": f"Stand down. {ticker} IV Rank is {iv_rank} (> 45). Volatility is too high to buy debit options."
+                }), 400
+                continue
+                    
+            # FABLE FIX #3: Extract Portfolio Context
+            portfolio_data = payload_details.get("portfolio")
+            
+            # 6. Run Gemini Synthesis
+            analysis = analyze_options_with_gemini(
+                ticker=ticker,
+                last_price=last_price,
+                options=options,
+                iv_rank=iv_rank,
+                technicals=technicals,
+                earnings_date=earnings_date,
+                portfolio_data=portfolio_data
+            )
+            
+            return jsonify({
+                "ticker": ticker,
+                "last_price": last_price,
+                "rsi": technicals["rsi"],
+                "trend": technicals["trend"],
+                "outperforming": technicals["outperforming"],
+                "volume_breakout": technicals["volume_breakout"],
+                "is_compressed": technicals["is_compressed"],
+                "iv_rank": iv_rank,
+                "earnings_date": earnings_date,
+                "quant_candidates": options,
+                "intelligence_report": analysis,
+                "signals": ["CENTAUR: IBKR Verified IV", f"RVOL: {tech_data.get('rvol_mcp', 'N/A')}"],
+                "is_centaur": True,
+                "skipped_finalists": skipped_finalists if skipped_finalists else None,
+                "multi_finalist_warning": (
+                    f"\u26a0\ufe0f Payload contained {len(finalist_keys)} finalists. Only '{ticker}' was processed. "
+                    f"Re-run POST /analyze/centaur separately for each finalist: {skipped_finalists}"
+                ) if skipped_finalists else None
+            })
+        return last_error_response
+
         
     except Exception as e:
         print(f"Centaur Ingestion Error: {e}")
@@ -978,6 +980,8 @@ def journal_monitor():
                 # PHASE 11: Gamma Surge & Trailing Stop Logic
                 hwm = trade.get("high_water_mark") if trade.get("high_water_mark") is not None else current_price
                 surge_active = bool(trade.get("gamma_surge_active", 0))
+                last_gamma = trade.get("last_gamma", 0.0)
+                current_gamma = abs(float(greeks.get("gamma") or 0))
 
                 # Update High Water Mark
                 if current_price > hwm:
@@ -987,13 +991,24 @@ def journal_monitor():
                 if delta >= 0.70:
                     surge_active = True
 
-                # Calculate Trailing Stop (10% drawdown from HWM)
-                # Only relevant if in surge mode
-                trailing_stop = hwm * 0.90
+                # Gamma Velocity: Rate of change of Gamma. 
+                # As Delta approaches 1.0 (deep ITM), Gamma collapses.
+                # If Gamma drops rapidly while in surge, we tighten the stop to lock in profits.
+                gamma_velocity = 0.0
+                if last_gamma > 0:
+                    gamma_velocity = (current_gamma - last_gamma) / last_gamma
+
+                # Calculate Trailing Stop (10% drawdown from HWM by default)
+                # If Gamma Velocity is severely negative (< -20% change) while in surge, tighten to 5%.
+                stop_distance = 0.90
+                if surge_active and gamma_velocity < -0.20:
+                    stop_distance = 0.95
+
+                trailing_stop = hwm * stop_distance
                 exit_signal = surge_active and (current_price <= trailing_stop)
 
                 # Persist the dynamic state
-                database.update_gamma_surge_state(trade["id"], hwm, 1 if surge_active else 0)
+                database.update_gamma_surge_state(trade["id"], hwm, 1 if surge_active else 0, current_gamma)
 
                 # Calculate Efficiency Ratio (Delta/Theta)
                 efficiency = delta / theta if theta > 0 else 0
@@ -1073,6 +1088,7 @@ def journal_update(trade_id):
             
         gamma_surge = data.get("gamma_surge_active", existing_trade.get("gamma_surge_active", 0))
         hwm = data.get("high_water_mark", existing_trade.get("high_water_mark", 0.0))
+        last_gamma = data.get("last_gamma", existing_trade.get("last_gamma", 0.0))
 
         database.update_trade(
             trade_id=trade_id,

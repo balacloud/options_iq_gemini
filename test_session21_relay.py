@@ -74,7 +74,7 @@ def run_missing_ivr_test():
     import app as appmod
 
     def payload(iv_rank=None, include_ivr=False):
-        vol = {"iv_hv_ratio": 0.6}
+        vol = {"iv_hv_ratio": 60.0}
         if include_ivr:
             vol["iv_rank_52w"] = iv_rank
         return {

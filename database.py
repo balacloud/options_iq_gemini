@@ -49,6 +49,10 @@ def init_db():
     try:
         cursor.execute('ALTER TABLE paper_trades ADD COLUMN high_water_mark REAL DEFAULT 0.0')
     except sqlite3.OperationalError: pass
+
+    try:
+        cursor.execute('ALTER TABLE paper_trades ADD COLUMN last_gamma REAL DEFAULT 0.0')
+    except sqlite3.OperationalError: pass
     
     conn.commit()
     conn.close()
@@ -100,44 +104,45 @@ def delete_trade(trade_id):
     conn.commit()
     conn.close()
 
-def update_trade(trade_id, ticker, contract_details, entry_price, target_price, stop_loss, exit_price, setup_context, status, occ_symbol=None, gamma_surge_active=0, high_water_mark=0.0):
-    """Updates an existing trade in the database."""
+def update_trade(trade_id, ticker, contract_details, entry_price, target_price, stop_loss, exit_price, setup_context, status, occ_symbol=None, gamma_surge_active=0, high_water_mark=0.0, last_gamma=0.0):
+    """Updates an existing paper trade."""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     
-    # Recalculate P/L if exit_price is provided and status is CLOSED
+    # Calculate final P/L if exiting
     final_pl = None
-    if status == 'CLOSED' and exit_price is not None and entry_price is not None:
-        final_pl = ((exit_price - entry_price) / entry_price) * 100 if entry_price > 0 else 0
-        final_pl = round(final_pl, 2)
-
+    if status == 'CLOSED' and entry_price and exit_price:
+        final_pl = ((exit_price - entry_price) / entry_price) * 100
+        
     cursor.execute('''
         UPDATE paper_trades 
         SET ticker = ?, contract_details = ?, entry_price = ?, target_price = ?, stop_loss = ?, 
             exit_price = ?, setup_context = ?, status = ?, final_pl = ?, occ_symbol = ?,
-            gamma_surge_active = ?, high_water_mark = ?
+            gamma_surge_active = ?, high_water_mark = ?, last_gamma = ?
         WHERE id = ?
-    ''', (ticker, contract_details, entry_price, target_price, stop_loss, exit_price, setup_context, status, final_pl, occ_symbol, gamma_surge_active, high_water_mark, trade_id))
+    ''', (ticker, contract_details, entry_price, target_price, stop_loss, exit_price, setup_context, status, final_pl, occ_symbol, gamma_surge_active, high_water_mark, last_gamma, trade_id))
     
     conn.commit()
     conn.close()
 
-def update_gamma_surge_state(trade_id, high_water_mark, gamma_surge_active):
+def update_gamma_surge_state(trade_id, high_water_mark, gamma_surge_active, last_gamma=0.0):
     """
-    Persists the updated high water mark and gamma surge status.
+    Persists the updated high water mark, gamma surge status, and last gamma reading.
     
     Quant Reasoning:
     In Phase 11, we transition from static monitoring to dynamic trailing stops.
     This function ensures that even if the server restarts, we remember the 
     highest recorded price and whether we are in 'Surge Mode'.
+    Tracking last_gamma allows us to calculate Gamma Velocity.
     """
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute('''
-        UPDATE paper_trades 
-        SET high_water_mark = ?, gamma_surge_active = ?
+        UPDATE paper_trades
+        SET high_water_mark = ?, gamma_surge_active = ?, last_gamma = ?
         WHERE id = ?
-    ''', (high_water_mark, gamma_surge_active, trade_id))
+    ''', (high_water_mark, gamma_surge_active, last_gamma, trade_id))
+    
     conn.commit()
     conn.close()
 

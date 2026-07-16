@@ -2,6 +2,8 @@ import pandas as pd
 import numpy as np
 from ta.momentum import RSIIndicator
 from ta.volatility import BollingerBands
+import datetime
+import pytz
 
 def calculate_historical_volatility(price_data_json, window=30):
     """
@@ -83,12 +85,31 @@ def analyze_technicals(price_data_json, spy_data_json=None):
                 spy_return = (spy_df['close'].iloc[-1] / spy_df['close'].iloc[-60]) - 1
                 outperforming = bool(ticker_return > spy_return)
 
-        # 5. Volume Conviction
+        # 5. Volume Conviction (Time-Adjusted RVOL)
         volume_breakout = False
         if len(df) >= 20:
             avg_volume = df['volume'].rolling(window=20).mean().iloc[-1]
             current_volume = df['volume'].iloc[-1]
-            volume_breakout = bool(current_volume > (avg_volume * 1.5))
+            
+            try:
+                est = pytz.timezone('US/Eastern')
+                now = datetime.datetime.now(est)
+                
+                market_open = now.replace(hour=9, minute=30, second=0, microsecond=0)
+                market_close = now.replace(hour=16, minute=0, second=0, microsecond=0)
+                
+                latest_date_str = df['date'].iloc[-1] if 'date' in df.columns else None
+                
+                if latest_date_str == now.strftime('%Y-%m-%d') and market_open < now < market_close:
+                    elapsed_minutes = (now - market_open).total_seconds() / 60.0
+                    time_fraction = max(elapsed_minutes / 390.0, 0.01)
+                    expected_volume = avg_volume * time_fraction
+                    volume_breakout = bool(current_volume > (expected_volume * 1.5))
+                else:
+                    volume_breakout = bool(current_volume > (avg_volume * 1.5))
+            except Exception:
+                # Fallback if pytz is missing or date parsing fails
+                volume_breakout = bool(current_volume > (avg_volume * 1.5))
 
         return {
             "rsi": float(current_rsi),
@@ -119,16 +140,20 @@ def calculate_liquidity_gravity(bid_size, ask_size, trade_direction="BULLISH"):
         return False # Empty spread
 
     if trade_direction.upper() == "BULLISH":
-        # Call option: Supply wall exists if Ask is 3x larger than Bid
-        if bid_size > 0 and ask_size > (3 * bid_size):
+        # Call option: Supply wall exists if Ask is >= 3x larger than Bid AND Ask >= 50
+        if ask_size < 50:
+            return True
+        if bid_size > 0 and ask_size >= (3 * bid_size):
             return False
-        if bid_size == 0 and ask_size > 0:
+        if bid_size == 0 and ask_size >= 50:
             return False
     elif trade_direction.upper() == "BEARISH":
-        # Put option: Demand wall exists if Bid is 3x larger than Ask
-        if ask_size > 0 and bid_size > (3 * ask_size):
+        # Put option: Demand wall exists if Bid is >= 3x larger than Ask AND Bid >= 50
+        if bid_size < 50:
+            return True
+        if ask_size > 0 and bid_size >= (3 * ask_size):
             return False
-        if ask_size == 0 and bid_size > 0:
+        if ask_size == 0 and bid_size >= 50:
             return False
             
     return True

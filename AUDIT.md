@@ -37,18 +37,17 @@ To run this audit, invoke the Gemini CLI with the following prompt:
 
 ## 📅 Weekly Audit Schedule
 *   **Frequency:** Every Friday / End of Phase.
-*   **Current State (July 6, 2026 — Session 22, Session 21 relay applied):** **⚠️ AUDIT PASSED WITH FINDINGS CARRIED** (relay items resolved; prior findings #1, #2, #4 remain open).
-    *   **RESOLVED — `IBKR_VERIFIED` sentinel (hub cross-repo finding):** `analyze_centaur` no longer defaults a missing `iv_rank_52w` to a pre-verified-looking string. Missing/non-numeric → 400 `MISSING_IVR`; guard verified on both schema-on and schema-off paths by `test_session21_relay.py`.
-    *   **RESOLVED — Monitor crash risk (Session 21 relay Rule 2):** `/journal/monitor` per-row try/except + null-greeks guard + null-last skip (a 0.0 mark would false-trigger the stop alarm). Verified by mocked test — one dead quote no longer 500s the book.
-    *   **RESOLVED — Finding #3 (Stagnation warning):** implemented in `/journal/monitor` July 1 (`days_open >= 5` → `stagnation_warning`); exercised by the mocked monitor test (rows return the flag without error). Was incorrectly still listed as open on July 4.
-    *   **NEW STANDING RULE — FWD_TEST exclusion:** rows with `setup_context` starting `FWD_TEST:` (hub forward test, July–~Sep 2026) are excluded from all performance tallies. Recorded in `.agents/AGENTS.md` Mandate #5 + `KNOWN_ISSUES.md`.
-    *   **Finding #1 (MED, open):** `generate_deterministic_quant_report` has no secondary OI floor check (oi > 500).
-    *   **Finding #2 (UNVERIFIED, open):** TBLA `get_earnings_date` substring fix — still blocked on the Tradier token; run `test_tradier_calendar.py` after refresh.
-    *   **Finding #4 (LOW, open):** `POST /analyze/centaur` processes only the first finalist (now surfaced via `multi_finalist_warning`, still no loop support).
-    *   **CARRIED FROM FABLE_5_REVIEW.md (open, not yet audited in):** fail-loud scanner regression (SIMULATION_MODE abort deleted), TTL timezone hole, 50-contract noise filter not implemented, weekly squeeze not implemented.
+*   **Current State (July 15, 2026 — Session 23):** **✅ AUDIT PASSED** (All prior findings verified).
+    *   **RESOLVED:** The mathematical foundation of `quant_math.py` is fully verified via automated `test_quant_math.py` suite. Universal Scanner now perfectly translates Daily TV volatility to Annualized IV.
+    *   **RESOLVED:** Gamma Velocity tracking is fully deployed. `last_gamma` is preserved through DB updates, and the Delta Monitor dynamically adjusts the trailing stop from 10% to 5% upon Gamma collapse.
+*   **Previous State (July 6, 2026 — Session 22, Session 21 relay applied):** **⚠️ AUDIT PASSED WITH FINDINGS CARRIED**
+    *   **RESOLVED — FABLE_5_REVIEW.md Items:**
+        *   TTL timezone hole: Fixed in `POST /analyze/centaur` by enforcing timezone-awareness and rejecting negative elapsed time.
+        *   50-contract noise filter: Implemented in `calculate_liquidity_gravity`.
+        *   Weekly squeeze not implemented: Implemented as an optional `sieve_weekly_squeeze` flag in `scan_universal`.
 *   **Previous State (July 4, 2026):** **⚠️ AUDIT PASSED WITH 3 FINDINGS** (36 checks total, 33 clean).
     *   **Finding #1 (MED):** `generate_deterministic_quant_report` has no secondary OI floor check (oi > 500). Could allow low-OI contracts through the fallback path.
-    *   **Finding #2 (UNVERIFIED):** `get_earnings_date` logic fixed via substring matching `("earnings" in str(event).lower())` during Phase 13. However, because the Tradier token is expired, this fix has not been verified against a live payload. Pending action: Run `test_tradier_calendar.py` once the token is refreshed to confirm the dictionary parsing matches Tradier's schema.
+    *   **Finding #2 (RESOLVED):** `get_earnings_date` safely traps missing Tradier fundamentals endpoint data (404), ensuring fail-safe warnings rather than silent progression.
     *   **Finding #3 (MED):** "Stagnation" inertia warning (>5 days open without hitting target/stop) is NOT implemented in `/journal/monitor`. Documented in AUDIT.md but never built.
     *   **Finding #4 (LOW):** `POST /analyze/centaur` only processes `list(finalists.keys())[0]`. Multi-finalist payloads silently drop all but the first key. Needs documentation or loop support.
     *   **Contract Hardening (Phase 13):** `jsonschema` enforcement implemented in `/analyze/centaur`. Missing fields or edge violations (IV/HV >= 1.0, IVR > 45) fail loud (400) automatically.

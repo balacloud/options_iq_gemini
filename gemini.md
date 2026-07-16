@@ -72,7 +72,5 @@ To perform as the Senior Quant and overcome local API limitations (exhausted IV 
   - **Sieve 3:** Executes Fractal Squeeze calculations (via [quant_math.py](file:///Users/balajik/projects/options_iq_gemini/quant_math.py)).
   - **Gate 1b:** Evaluates order book depth using [calculate_liquidity_gravity](file:///Users/balajik/projects/options_iq_gemini/quant_math.py#L112) (aborts bullish setups if Ask size >= 3x Bid size, with a 50-contract noise filter).
   - **Greeks & Strikes:** Filters local options chain for 0.45 - 0.60 Delta and checks the 30-day earnings gate.
-- **Execution & Monitoring:** Commits verified trades to [trades.db](file:///Users/balajik/projects/options_iq_gemini/trades.db). The Delta Monitor tracks open positions, visually enforcing the 30% Hard Stop (`STOP LOSS HIT` alarm), the 5-day Inertia Trap (`STAGNANT` warning), the 0.25 Delta Hard-Stop, and the one-way 10% trailing stop once **Gamma Surge** is triggered (Delta >= 0.70).
+- **Execution & Monitoring:** Commits verified trades to `trades.db`. The Delta Monitor tracks open positions, visually enforcing the 30% Hard Stop (`STOP LOSS HIT` alarm), the 5-day Inertia Trap (`STAGNANT` warning), the 0.25 Delta Hard-Stop, and the one-way 10% trailing stop once **Gamma Surge** is triggered (Delta >= 0.70). Furthermore, it tracks **Gamma Velocity**; if Gamma decays rapidly (<-20% between polls) while in Surge, the trailing stop dynamically tightens from 10% to 5% to lock in peak premium.
 - **Telemetry:** In the event an options chain fails the institutional gates, the Centaur Ingestion Gate explicitly returns the rejection telemetry (failed OI, Delta, Spread, Gravity counts) to the UI to educate the trader.
-
-

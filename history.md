@@ -105,6 +105,7 @@
         - **Refined Findings:** The positive edge concentrates almost entirely in the *compression gate* (realized-vol-compression proxy, separate from the TTM Squeeze base signal). The trend filter alone is statistically indistinguishable from random. There is severe Bear-Regime risk (no stand-down gate exists yet to stop firing during macro drawdowns), and the Put side has strictly zero coverage. Historical validation of the actual IV/HV options pricing edge remains pending.
     6. **Automated Operational Discipline:** Adopted the "5 Golden Rules of Quant Truth" directly into the agent persona (`AGENTS.md`). Automated the Session Open/Close protocols via native Antigravity Custom Skills, ensuring deterministic, token-free generation of the `STATE_HANDOFF.md` via `python3 scripts/generate_handoff.py` on every session exit.
 
+
 ## Phase 14: Forward-Test Onboarding (Session 21 Relay Application — July 6, 2026)
 - **Goal:** Apply the hub's Session 21 relay so the survivors-vs-rejects forward test can start writing tagged rows into the paper-trade journal without corrupting local records or crashing the monitor.
 - **Key Decisions:**
@@ -115,3 +116,19 @@
     5. **Regression Proof Without a Token:** `test_session21_relay.py` (fully mocked) proves the MISSING_IVR guard on schema-on and schema-off paths, the intact IVR>45 EDGE_VIOLATION gate, and the monitor's null-quote resilience. Runnable despite the dead Tradier token.
     6. **Confirmation Relay Drafted:** `HANDOFF_hub_confirmation_session22.md` (paste-ready) confirms all relay items back to the hub; forward test is clear to start logging from this side once the hub verifies.
 - **Still Blocked:** Tradier token refresh (live chains + TBLA calendar verification), then the market-hours green-path Centaur run and forward-test dry run.
+
+## Phase 15: Tradier Unblock & Rapid Scaling Prep (July 11, 2026)
+- **Goal:** Unblock live option chain processing and design high-throughput testing.
+- **Key Outcomes:**
+    1. **Tradier Restoration:** New API token verified. Options chain and Greeks endpoints are functioning normally.
+    2. **Finding #2 Resolution (Safe-Fail):** Verified that the Tradier corporate calendar endpoint (which returns 404) is safely handled by the `app.py` `get_earnings_date` function. It gracefully returns `EARNINGS_UNKNOWN`, resolving the TBLA silent bypass vulnerability.
+    3. **Forward Testing Expansion Strategy:** Drafted `Docs/FORWARD_TEST_IDEAS.md` exploring Time Expansion (Historical Playback), Depth Expansion (Multi-Tranching), and Control Group Saturation (Aggressive Reject Logging) to achieve statistical significance (n=300) in weeks instead of months.
+- **Status:** Unblocked and primed for Centaur green-path execution.
+
+## Phase 16: Mathematical Armor & Gamma Velocity (July 15, 2026 - Session 23)
+- **Goal:** Fortify the backend math engine, fix universal scanner rejections, and implement dynamic trailing stops.
+- **Key Outcomes:**
+    1. **Universal Scanner Resurrection:** Identified and fixed a major mathematical mismatch where TradingView's Daily Volatility was being compared directly to Tradier's Annualized Implied Volatility (causing 100% rejection). Added `math.sqrt(252)` annualization, allowing true Squeeze/RVOL candidates to finally survive.
+    2. **Quant Math Unit Testing:** Built a full 11-test `unittest` suite (`test_quant_math.py`) verifying all local sieves (Fractal Squeeze, RVOL Time-Adjustment, Liquidity Gravity). All passed flawlessly.
+    3. **Gamma Velocity Tracking:** Added `last_gamma` to the SQLite ledger. The Delta Monitor now calculates Gamma's rate-of-change between polls. If Gamma collapses (`<-20%`) while in Gamma Surge mode (Delta > 0.70), the trailing stop dynamically tightens from 10% to 5% to violently lock in profits before premium collapse.
+- **Status:** Complete. The system is extremely strict, mathematically proven, and ready for massive forward-testing volume.

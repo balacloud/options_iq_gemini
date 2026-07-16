@@ -42,7 +42,7 @@ FIXTURE_PAYLOAD = {
             "volatility": {
                 "iv_rank_13w": 30.0, "iv_rank_26w": 35.0, "iv_rank_52w": 40.0,
                 "ivr_gate": "PASS", "live_atm_iv": 28.0, "live_30d_hv": 42.0,
-                "iv_hv_ratio": 0.67, "iv_hv_signal": "DEEP_BUYER_EDGE"
+                "iv_hv_ratio": 67.0, "iv_hv_signal": "DEEP_BUYER_EDGE"
             },
             "strike_zone": {
                 "expected_move_28d": 6.5, "atm_strike_approx": 100,
@@ -95,13 +95,13 @@ def test_direction_filters_option_type(client):
 
 
 def test_high_iv_hv_ratio_triggers_stand_down(client):
-    """iv_hv_ratio >= 1.0 (SELLER_EDGE) should stand down, not synthesize a trade."""
+    """iv_hv_ratio >= 100.0 (SELLER_EDGE) should stand down, not synthesize a trade."""
     payload = dict(FIXTURE_PAYLOAD)
     payload["finalists"] = dict(payload["finalists"])
     payload["finalists"]["TEST"] = dict(payload["finalists"]["TEST"])
     payload["timestamp"] = datetime.now(timezone.utc).isoformat()
     payload["finalists"]["TEST"]["volatility"] = dict(payload["finalists"]["TEST"]["volatility"])
-    payload["finalists"]["TEST"]["volatility"]["iv_hv_ratio"] = 1.35
+    payload["finalists"]["TEST"]["volatility"]["iv_hv_ratio"] = 135.0
     payload["finalists"]["TEST"]["volatility"]["iv_hv_signal"] = "SELLER_EDGE"
 
     resp = client.post("/analyze/centaur", json=payload)

@@ -81,7 +81,7 @@
             "ivr_gate": { "type": "string", "enum": ["PASS", "FLAG_VOLATILITY_TAX"] },
             "live_atm_iv": { "type": "number" },
             "live_30d_hv": { "type": "number" },
-            "iv_hv_ratio": { "type": "number", "description": "The core edge metric. Must be read and gated on -- see BAD #3 of the Gemini review / contract audit finding." },
+            "iv_hv_ratio": { "type": "number", "description": "The core edge metric. Must be read and gated on -- see BAD #3 of the Gemini review / contract audit finding. Expressed as a percentage-style number (e.g., 71.4 for 71.4%), not a decimal fraction." },
             "iv_hv_signal": { "type": "string", "enum": ["DEEP_BUYER_EDGE", "BUYER_EDGE", "NEUTRAL", "SELLER_EDGE"] }
           }
         },
