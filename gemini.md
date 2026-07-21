@@ -34,12 +34,15 @@ The Gemini Intelligence layer must adopt the persona of a **Senior Quant Trader 
 - `GET /scan/universal`: **Automated S&P 500 Scanner**. Multi-stage "Fantastic 4-Sieve" logic. Includes **VIX Kill-Zone** and **Liquidity Gravity (Gate 1b)** depth verification.
 - `GET /analyze?ticker=SYMBOL&centaur=true`: **Detailed Synthesis**. Calls Gemini for full Trade Plan. Supports **Centaur Handoff** to bypass IV simulation.
 - `POST /analyze/centaur`: **Centaur Ingestion Gate**. Accepts the normalized handoff JSON payload from Claude MCP, validates TTL, and maps parameters directly to options chain discovery.
+- `GET /discover`: **Options Discovery**. Returns high-precision options candidates based on institutional Gate logic for specific tickers.
+- `POST /journal/log`: **Trade Logging**. Logs a new paper trade (the write path that FWD_TEST exclusion rules depend on).
 - `GET /journal/history`: Returns full history of logged paper trades.
 - `GET /journal/monitor`: **Institutional Delta Monitor**. Tracks live Greeks, Efficiency Parity, and enforces **Gamma Surge Trailing Stops**. Per-row fault isolation (Phase 14): a quote with `"greeks": null` or `"last": null` skips that row instead of failing the endpoint — a null last price is never coerced to 0.0 (which would false-trigger the stop-loss alarm).
 - **Forward-Test Rows (active July–~Sep 2026):** journal rows whose `setup_context` starts with `FWD_TEST:` belong to the hub's survivors-vs-rejects forward test and are **excluded from all performance tallies** (see `KNOWN_ISSUES.md` → Standing Operational Rules and `.agents/AGENTS.md` Mandate #5).
 - `PUT /journal/update/<id>`: Updates an existing journal entry.
 - `DELETE /journal/delete/<id>`: Removes a journal entry.
 - `PUT /journal/close/<id>`: Closes an open position and records final P/L.
+- `PATCH /journal/resolve/<id>`: **Hub Automation Resolution**. Safely resolves a trade without overwriting other fields (built for the hub's forward-test tooling).
 - `GET /tradier/ping`: **Tradier Connection Health Verification** endpoint. Validates token authorization and connectivity, returning account profile data.
 
 ## Quota Management (Gemini Free Tier)

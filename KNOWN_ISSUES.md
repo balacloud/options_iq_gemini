@@ -5,7 +5,7 @@
 
 ## 🛑 Active Issues
 1.  **MarketData API Quota:** The current token (`VV9ERk1hajNq`) is exhausted. The system is currently running in **Simulation Fallback Mode** for automated scans, but **Centaur Handoff** is now available for manual verified entries.
-2.  **Tradier API Sub-Feed Quirk:** The local Tradier token is active and retrieving options chains. However, the `fundamentals/calendars` endpoint returns 404, which is safely caught by `get_earnings_date` to prevent TBLA exploits.
+2.  **Tradier API Sub-Feed Quirk:** The local Tradier token is active and retrieving options chains. However, the `fundamentals/calendars` endpoint returns 404. The `get_earnings_date` safely traps this by returning `EARNINGS_UNKNOWN`, but since the fallback explicitly does *not* veto on "unknown", the earnings-date gate can never actually veto a real date. This acts as a warn-only behavior rather than a hard veto.
 3.  **Port Conflicts:** Port 5002 can be "sticky." Use `./stop.sh` which employs `kill -9`.
 
 ## 🗺️ Roadmap (Next Priorities)

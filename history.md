@@ -132,3 +132,12 @@
     2. **Quant Math Unit Testing:** Built a full 11-test `unittest` suite (`test_quant_math.py`) verifying all local sieves (Fractal Squeeze, RVOL Time-Adjustment, Liquidity Gravity). All passed flawlessly.
     3. **Gamma Velocity Tracking:** Added `last_gamma` to the SQLite ledger. The Delta Monitor now calculates Gamma's rate-of-change between polls. If Gamma collapses (`<-20%`) while in Gamma Surge mode (Delta > 0.70), the trailing stop dynamically tightens from 10% to 5% to violently lock in profits before premium collapse.
 - **Status:** Complete. The system is extremely strict, mathematically proven, and ready for massive forward-testing volume.
+
+## Phase 17: Forward Test Lockdown & Hub Audit Resolution (July 20, 2026 - Session 29)
+- **Goal:** Address the hub's Session 28 audit findings and lock down the methodology for forward testing.
+- **Key Outcomes:**
+    1. **FWD_TEST Resolution Lockdown:** Protected `PUT /journal/close/<id>` and `PUT /journal/update/<id>` from closing `FWD_TEST` tagged rows. The frontend's "STOP HIT" button can no longer bypass the hub's strict close-of-day mid-pricing evaluation. All automated closes are now forced through `PATCH /journal/resolve/<id>`.
+    2. **Gamma Velocity Fix:** Repaired a DB state bug where manual updates wiped out `last_gamma`, restoring true Gamma Velocity tracking.
+    3. **Fail-Loud Edge Enforcement:** Re-engineered the Centaur ingestion gate to strictly fail loud (400) if `volatility.iv_hv_ratio` is missing, and to rigidly enforce the `>= 100.0` Volatility Mismatch threshold.
+    4. **Forward Test Insights (Early Data):** First real forward test results show wild asymmetry. REJECTs (e.g. OKLO, MP) generated +70-80% explosive wins right alongside SURVIVORs. Sharp losers are mechanically cut between -30% to -50%. The underlying kinetic timing signal (Fractal Squeeze + RVOL) is proving incredibly violent, suggesting the secondary IV/HV edge might be less predictive of the initial pop than anticipated, or the current market regime is lifting all compression setups.
+- **Status:** Backend armor is fully locked down and ready for unattended forward test resolution by the hub.

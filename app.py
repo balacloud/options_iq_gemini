@@ -16,12 +16,17 @@ import json
 import jsonschema
 import logging
 
+import os
+import sys
+
 try:
-    with open("Docs/CENTAUR_SCHEMA_v2.json", "r") as f:
+    schema_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Docs", "CENTAUR_SCHEMA_v2.json")
+    with open(schema_path, "r") as f:
         CENTAUR_SCHEMA = json.load(f)
 except Exception as e:
-    print(f"Warning: Could not load CENTAUR_SCHEMA_v2.json: {e}")
+    print(f"Warning: Could not load CENTAUR_SCHEMA_v2.json from {schema_path if 'schema_path' in locals() else 'unknown'}: {e}")
     CENTAUR_SCHEMA = None
+
 
 # Load environment variables
 load_dotenv()
@@ -285,8 +290,7 @@ def generate_deterministic_quant_report(ticker, last_price, options, iv_rank, te
     if target_type:
         filtered_options = [opt for opt in options if opt.get("type", "").lower() == target_type]
         if not filtered_options:
-            directional_warning = f"⚠️ **DIRECTIONAL MISMATCH:** No high-precision {target_type.upper()} options met the entry gates. Displaying overall top efficiency contract as secondary context.\n"
-            filtered_options = options
+            return f"### ⚠️ NO TRADE RECOMMENDED\n\nReason: No high-precision {target_type.upper()} options met the entry gates (Directional Mismatch)."
 
     if not filtered_options:
         return "### ⚠️ NO TRADE RECOMMENDED\n\nReason: No options candidate matched the required Liquidity, Probability, and Efficiency Gates."
@@ -457,7 +461,7 @@ def analyze_options_with_gemini(ticker, last_price, options, iv_rank, technicals
     1. Apply FIRST PRINCIPLES reasoning. Does this setup actually make sense?
     2. Pick the SINGLE best trade or state "NO TRADE RECOMMENDED".
     3. Justify via Liquidity, Probability, and Efficiency.
-    4. Provide a 'Trade Plan': Entry target, Profit Target (50%), and Stop Loss (30% decay).
+    4. Provide a 'Trade Plan' based ONLY on strict deterministic math for the chosen contract: Entry target = Mid Price, Profit Target = Entry + 50%, Stop Loss = Entry - 30%. Do not invent other values.
     
     Note: If IV Rank is 'IBKR PRE-VERIFIED', assume the volatility purge is complete. Focus heavily on Sieve 3 (Squeeze) and Sieve 4 (RVOL) to confirm the 'Kinetic Timing'.
     
@@ -489,12 +493,20 @@ def discover_options():
 def run_full_analysis(ticker, is_centaur=False):
     last_price = get_last_price(ticker)
     if not last_price: return {"error": f"Could not fetch price for {ticker}"}
-    options = get_quant_options(ticker)
-    if not options: return {"message": "No high-precision options found."}
     
     history = get_historical_data(ticker)
     spy_history = get_historical_data('SPY')
     technicals = analyze_technicals(history, spy_history)
+    
+    trend = technicals.get('trend', 'UNKNOWN').upper()
+    trade_dir = None
+    if 'UPTREND' in trend or trend == 'BULLISH':
+        trade_dir = 'BULLISH'
+    elif 'DOWNTREND' in trend or trend == 'BEARISH':
+        trade_dir = 'BEARISH'
+
+    options = get_quant_options(ticker, trade_direction=trade_dir)
+    if not options: return {"message": "No high-precision options found."}
     
     # PHASE 11: Centaur Bypass for IV Simulation
     if is_centaur:
@@ -740,11 +752,29 @@ def analyze_centaur():
             # FABLE FIX #2: Hard Gate on IV/HV Ratio (The Core Edge)
             vol_data = payload_details.get("volatility", {})
             iv_hv_ratio = vol_data.get("iv_hv_ratio")
-            if iv_hv_ratio is not None and float(iv_hv_ratio) >= 100.0:
+            if iv_hv_ratio is None:
+                last_error_response = jsonify({
+                    "status": "error",
+                    "error": "MISSING_IVHV",
+                    "message": f"Stand down. {ticker} payload is missing volatility.iv_hv_ratio. The edge cannot be verified."
+                }), 400
+                continue
+                
+            try:
+                iv_hv_val = float(iv_hv_ratio)
+            except (TypeError, ValueError):
+                last_error_response = jsonify({
+                    "status": "error",
+                    "error": "MISSING_IVHV",
+                    "message": f"Stand down. {ticker} payload has non-numeric volatility.iv_hv_ratio (got {iv_hv_ratio!r}). The edge cannot be verified."
+                }), 400
+                continue
+                
+            if iv_hv_val >= 100.0:
                 last_error_response = jsonify({
                     "status": "error",
                     "error": "EDGE_VIOLATION",
-                    "message": f"Stand down. {ticker} IV/HV ratio is {iv_hv_ratio} (>= 100.0). Options are structurally overpriced."
+                    "message": f"Stand down. {ticker} IV/HV ratio is {iv_hv_val} (>= 100.0). Options are structurally overpriced."
                 }), 400
                 continue
 
@@ -756,7 +786,7 @@ def analyze_centaur():
                 last_price = get_last_price(ticker)
                 if not last_price:
                     last_error_response = jsonify({"status": "error", "message": f"Could not resolve price for {ticker}"}), 400
-                continue
+                    continue
                     
             # 3. Pull options chain from Tradier (filtered by DTE, spread, delta, gravity, direction)
             vol_regime = data.get("volatility_regime", "STANDARD")
@@ -1086,6 +1116,14 @@ def journal_update(trade_id):
         if not existing_trade:
             return jsonify({"status": "error", "message": "Trade not found"}), 404
             
+        # GUARD: FWD_TEST positions
+        setup_context = existing_trade.get("setup_context") or ""
+        if setup_context.startswith("FWD_TEST:") and data.get("status") == "CLOSED":
+            return jsonify({
+                "status": "error", 
+                "message": "FWD_TEST positions can only be resolved via PATCH /journal/resolve/<id> by hub automation."
+            }), 403
+
         gamma_surge = data.get("gamma_surge_active", existing_trade.get("gamma_surge_active", 0))
         hwm = data.get("high_water_mark", existing_trade.get("high_water_mark", 0.0))
         last_gamma = data.get("last_gamma", existing_trade.get("last_gamma", 0.0))
@@ -1102,7 +1140,8 @@ def journal_update(trade_id):
             setup_context=data.get("setup_context"),
             status=data.get("status"),
             gamma_surge_active=gamma_surge,
-            high_water_mark=hwm
+            high_water_mark=hwm,
+            last_gamma=last_gamma
         )
         return jsonify({"status": "success"})
     except Exception as e: return jsonify({"status": "error", "message": str(e)}), 500
@@ -1120,6 +1159,17 @@ def journal_close(trade_id):
     exit_price = data.get("exit_price")
     if exit_price is None: return jsonify({"status": "error", "message": "Exit price is required"}), 400
     try:
+        existing_trade = database.get_trade_by_id(trade_id)
+        if not existing_trade:
+            return jsonify({"status": "error", "message": "Trade not found"}), 404
+            
+        setup_context = existing_trade.get("setup_context") or ""
+        if setup_context.startswith("FWD_TEST:"):
+            return jsonify({
+                "status": "error", 
+                "message": "FWD_TEST positions can only be resolved via PATCH /journal/resolve/<id> by hub automation."
+            }), 403
+
         database.close_trade(trade_id, float(exit_price))
         return jsonify({"status": "success"})
     except Exception as e: return jsonify({"status": "error", "message": str(e)}), 500

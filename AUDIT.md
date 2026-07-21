@@ -37,10 +37,10 @@ To run this audit, invoke the Gemini CLI with the following prompt:
 
 ## 📅 Weekly Audit Schedule
 *   **Frequency:** Every Friday / End of Phase.
-*   **Current State (July 15, 2026 — Session 23):** **✅ AUDIT PASSED** (All prior findings verified).
-    *   **RESOLVED:** The mathematical foundation of `quant_math.py` is fully verified via automated `test_quant_math.py` suite. Universal Scanner now perfectly translates Daily TV volatility to Annualized IV.
-    *   **RESOLVED:** Gamma Velocity tracking is fully deployed. `last_gamma` is preserved through DB updates, and the Delta Monitor dynamically adjusts the trailing stop from 10% to 5% upon Gamma collapse.
-*   **Previous State (July 6, 2026 — Session 22, Session 21 relay applied):** **⚠️ AUDIT PASSED WITH FINDINGS CARRIED**
+*   **Current State (July 20, 2026 — Session 29):** **✅ AUDIT PASSED**
+    *   **RESOLVED:** All Hub Session 28 findings fixed (`last_gamma` preservation, `analyze_centaur` 500 error, strict `iv_hv_ratio` fail-loud, relative path schema loads).
+    *   **RESOLVED:** FWD_TEST positions locked to `PATCH /journal/resolve` to prevent methodology bypasses.
+*   **Previous State (July 15, 2026 — Session 23):** **✅ AUDIT PASSED** (All prior findings verified).
     *   **RESOLVED — FABLE_5_REVIEW.md Items:**
         *   TTL timezone hole: Fixed in `POST /analyze/centaur` by enforcing timezone-awareness and rejecting negative elapsed time.
         *   50-contract noise filter: Implemented in `calculate_liquidity_gravity`.
@@ -50,7 +50,7 @@ To run this audit, invoke the Gemini CLI with the following prompt:
     *   **Finding #2 (RESOLVED):** `get_earnings_date` safely traps missing Tradier fundamentals endpoint data (404), ensuring fail-safe warnings rather than silent progression.
     *   **Finding #3 (MED):** "Stagnation" inertia warning (>5 days open without hitting target/stop) is NOT implemented in `/journal/monitor`. Documented in AUDIT.md but never built.
     *   **Finding #4 (LOW):** `POST /analyze/centaur` only processes `list(finalists.keys())[0]`. Multi-finalist payloads silently drop all but the first key. Needs documentation or loop support.
-    *   **Contract Hardening (Phase 13):** `jsonschema` enforcement implemented in `/analyze/centaur`. Missing fields or edge violations (IV/HV >= 1.0, IVR > 45) fail loud (400) automatically.
+    *   **Contract Hardening (Phase 13):** `jsonschema` enforcement implemented in `/analyze/centaur`. Missing fields or edge violations (iv_hv_ratio >= 100.0, IVR > 45) fail loud (400) automatically.
 *   **Previous State (June 23, 2026):** **Audit PASSED**.
     *   **Phase 12 Ingestion Gate:** `POST /analyze/centaur`, paste UI, Tradier token validation, and unified Gate 1b are stable and verified.
     *   **Centaur Stage 1 Funnel Alignment:** Audit of `/Users/balajik/projects/trading-intelligence-hub/skill-ibkr-radar.md` and `skill-directional-builder.md` completed. Confirmed alignment of settings (`IV/HV` floor at 40%, IV bounds `0.03 to 0.50`, volume caps removed).

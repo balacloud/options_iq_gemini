@@ -198,7 +198,14 @@ def resolve_trade(trade_id, exit_price, status='CLOSED'):
             WHERE id = ?
         ''', (status, exit_price, round(final_pl, 2), trade_id))
         
+        if cursor.rowcount == 0:
+            conn.close()
+            raise ValueError(f"Trade {trade_id} not found for update")
+
         conn.commit()
+    else:
+        conn.close()
+        raise ValueError(f"Trade {trade_id} not found")
     
     conn.close()
 
